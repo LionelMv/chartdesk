@@ -1,0 +1,83 @@
+// Backend access. Inside the desktop app this calls the Rust commands; in a plain
+// browser (for development and automated tests) it falls back to sample JSON files
+// in public/dev and localStorage.
+import type { Bars, SymbolMeta, TF } from './types';
+
+const inTauri = '__TAURI_INTERNALS__' in window;
+
+async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<T>(cmd, args);
+}
+
+// ---- browser fallback -------------------------------------------------------
+const devCache = new Map<string, Promise<{ digits: number; base_sec: number; bars: Bars }>>();
+function devFrame(symbol: string, tf: string) {
+  const key = `${symbol}_${tf}`;
+  if (!devCache.has(key)) devCache.set(key, fetch(`/dev/${key}.json`).then((r) => r.json()));
+  return devCache.get(key)!;
+}
+function sliceBars(b: Bars, lo: number, hi: number): Bars {
+  return {
+    t: b.t.slice(lo, hi), o: b.o.slice(lo, hi), h: b.h.slice(lo, hi), l: b.l.slice(lo, hi),
+    c: b.c.slice(lo, hi), v: b.v.slice(lo, hi), at_start: lo === 0, at_end: hi === b.t.length,
+  };
+}
+const DEV_TFS: TF[] = ['M15', 'H1', 'H4', 'D1'];
+
+// ---- API ---------------------------------------------------------------------
+export const api = {
+  inTauri,
+  /** Run `save` before the desktop window closes (gives up after 3 s so closing never hangs). */
+  async onClose(save: () => Promise<unknown>) {
+    if (!inTauri) return;
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    const win = getCurrentWindow();
+    await win.onCloseRequested(async (e) => {
+      e.preventDefault();
+      await Promise.race([save().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+      await win.destroy();
+    });
+  },
+
+  async paths(): Promise<{ data: string; store: string }> {
+    if (!inTauri) return { data: '(browser)', store: '(localStorage)' };
+    return invoke('get_paths');
+  },
+
+  async listSymbols(): Promise<{ name: string; files: string[] }[]> {
+    if (!inTauri) return [{ name: 'XAUUSDc', files: [] }];
+    return invoke('list_symbols');
+  },
+
+  async openSymbol(symbol: string): Promise<SymbolMeta> {
+    if (!inTauri) {
+      const f = await devFrame(symbol, 'H1');
+      return { name: symbol, digits: f.digits, base_sec: f.base_sec, count: f.bars.t.length, first: f.bars.t[0], last: f.bars.t[f.bars.t.length - 1], timeframes: DEV_TFS };
+    }
+    return invoke('open_symbol', { symbol });
+  },
+
+  async bars(symbol: string, tf: TF, mode: 'latest' | 'before' | 'after' | 'around', t: number | null, count: number): Promise<Bars> {
+    if (!inTauri) {
+      const b = (await devFrame(symbol, tf)).bars;
+      const n = b.t.length;
+      const lower = (x: number) => { let lo = 0, hi = n; while (lo < hi) { const m = (lo + hi) >> 1; if (b.t[m] < x) lo = m + 1; else hi = m; } return lo; };
+      if (mode === 'before' && t != null) { const hi = lower(t); return sliceBars(b, Math.max(0, hi - count), hi); }
+      if (mode === 'after' && t != null) { const lo = lower(t + 1); return sliceBars(b, lo, Math.min(n, lo + count)); }
+      if (mode === 'around' && t != null) { const mid = lower(t); const hi = Math.min(n, Math.max(0, mid - (count >> 1)) + count); return sliceBars(b, Math.max(0, hi - count), hi); }
+      return sliceBars(b, Math.max(0, n - count), n);
+    }
+    return invoke('get_bars', { symbol, tf, mode, t, count });
+  },
+
+  async readStore(folder: string, name: string): Promise<string | null> {
+    if (!inTauri) return localStorage.getItem(`chartdesk/${folder}/${name}`);
+    return invoke('read_store', { folder, name });
+  },
+
+  async writeStore(folder: string, name: string, content: string): Promise<void> {
+    if (!inTauri) { localStorage.setItem(`chartdesk/${folder}/${name}`, content); return; }
+    return invoke('write_store', { folder, name, content });
+  },
+};

@@ -1,0 +1,190 @@
+pub mod data;
+
+use data::{BarsOut, Series, SymbolFiles};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+/// Where CSV exports are read from. Override with CHARTDESK_DATA.
+pub fn data_dir() -> PathBuf {
+    std::env::var_os("CHARTDESK_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join("Documents"))
+}
+
+/// Where drawings, settings and the bar cache live. Override with CHARTDESK_HOME.
+/// Kept outside the code folder so personal markings never end up in git.
+pub fn store_dir() -> PathBuf {
+    std::env::var_os("CHARTDESK_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join("Documents").join("ChartDesk"))
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+}
+
+#[derive(Default)]
+pub struct AppState {
+    symbols: Mutex<HashMap<String, Arc<Series>>>,
+    frames: Mutex<HashMap<(String, String), Arc<Vec<data::Bar>>>>,
+}
+
+impl AppState {
+    pub fn series(&self, name: &str) -> Result<Arc<Series>, String> {
+        if let Some(s) = self.symbols.lock().unwrap().get(name) {
+            return Ok(s.clone());
+        }
+        let files = data::scan(&data_dir())
+            .into_iter()
+            .find(|s| s.name == name)
+            .ok_or_else(|| format!("symbol {name} not found in {}", data_dir().display()))?
+            .files;
+        let s = Arc::new(data::load_symbol(name, &files, &store_dir().join("cache"))?);
+        self.symbols.lock().unwrap().insert(name.to_string(), s.clone());
+        Ok(s)
+    }
+
+    pub fn frame(&self, name: &str, tf: &str) -> Result<Arc<Vec<data::Bar>>, String> {
+        let key = (name.to_string(), tf.to_string());
+        if let Some(f) = self.frames.lock().unwrap().get(&key) {
+            return Ok(f.clone());
+        }
+        let s = self.series(name)?;
+        let secs = data::tf_seconds(tf).ok_or_else(|| format!("unknown timeframe {tf}"))?;
+        let f = Arc::new(if secs <= s.base_sec {
+            s.bars.clone()
+        } else {
+            data::resample(&s.bars, tf)
+        });
+        let mut frames = self.frames.lock().unwrap();
+        // Only keep the frames of the symbol in use, so memory stays bounded.
+        frames.retain(|(sym, _), _| sym == name);
+        frames.insert(key, f.clone());
+        Ok(f)
+    }
+}
+
+#[derive(Serialize)]
+struct SymbolMeta {
+    name: String,
+    digits: u32,
+    base_sec: i64,
+    count: usize,
+    first: i64,
+    last: i64,
+    timeframes: Vec<&'static str>,
+}
+
+#[derive(Serialize)]
+struct Paths {
+    data: String,
+    store: String,
+}
+
+#[tauri::command]
+fn get_paths() -> Paths {
+    Paths {
+        data: data_dir().to_string_lossy().into(),
+        store: store_dir().to_string_lossy().into(),
+    }
+}
+
+#[tauri::command]
+async fn list_symbols() -> Vec<SymbolFiles> {
+    tauri::async_runtime::spawn_blocking(|| data::scan(&data_dir())).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn open_symbol(state: tauri::State<'_, Arc<AppState>>, symbol: String) -> Result<SymbolMeta, String> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = st.series(&symbol)?;
+        let timeframes = data::TIMEFRAMES
+            .iter()
+            .copied()
+            .filter(|tf| data::tf_seconds(tf).unwrap() >= s.base_sec)
+            .collect();
+        Ok(SymbolMeta {
+            name: symbol,
+            digits: s.digits,
+            base_sec: s.base_sec,
+            count: s.bars.len(),
+            first: s.bars.first().map(|b| b.t).unwrap_or(0),
+            last: s.bars.last().map(|b| b.t).unwrap_or(0),
+            timeframes,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn get_bars(
+    state: tauri::State<'_, Arc<AppState>>,
+    symbol: String,
+    tf: String,
+    mode: String,
+    t: Option<i64>,
+    count: usize,
+) -> Result<BarsOut, String> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let f = st.frame(&symbol, &tf)?;
+        Ok(data::window(&f, &mode, t, count.min(200_000)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Only plain file names are allowed, so the frontend can't write outside the store.
+fn safe_name(name: &str) -> Result<String, String> {
+    let ok = !name.is_empty()
+        && name.len() < 128
+        && !name.starts_with('.')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    if ok { Ok(name.to_string()) } else { Err(format!("bad name {name}")) }
+}
+
+#[tauri::command]
+fn read_store(folder: String, name: String) -> Result<Option<String>, String> {
+    let p = store_dir().join(safe_name(&folder)?).join(safe_name(&name)?);
+    match fs::read_to_string(&p) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn write_store(folder: String, name: String, content: String) -> Result<(), String> {
+    let dir = store_dir().join(safe_name(&folder)?);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let p = dir.join(safe_name(&name)?);
+    let tmp = dir.join(format!("{}.tmp", safe_name(&name)?));
+    {
+        use std::io::Write;
+        let mut f = fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        f.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
+    }
+    fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(Arc::new(AppState::default()))
+        .invoke_handler(tauri::generate_handler![
+            get_paths,
+            list_symbols,
+            open_symbol,
+            get_bars,
+            read_store,
+            write_store
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running ChartDesk");
+}

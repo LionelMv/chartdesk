@@ -1,0 +1,23 @@
+{
+  "name": "chartdesk",
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "tauri": "tauri",
+    "app": "tauri dev",
+    "build-app": "tauri build"
+  },
+  "type": "module",
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "lightweight-charts": "^5.4.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "puppeteer-core": "^26.2.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  },
+  "private": true
+}
