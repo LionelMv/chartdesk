@@ -73,7 +73,7 @@ Right-click a tool (or click its star) to add it to the floating favorites bar.
 - **Exports:** every change rewrites `~/Documents/ChartDesk/journal/<SYMBOL>_levels.csv` (one row per drawing)
   and `<SYMBOL>_trades.csv` (one row per long/short, with the result replayed on M1 data: target or stop first).
   `README.txt` in that folder describes the columns.
-- **Overlays** (top bar): Asia high/low (01:00–07:00 UTC+3), the trading window (07:00–14:00 UTC+3, 08:00–15:00
+- **Overlays** (top bar): Asia high/low (from the session open: 01:00–08:45 UTC+3, 02:00–09:45 when US summer time is off), the trading window (07:00–14:00 UTC+3, 08:00–15:00
   when US summer time is off), CRT markers on candle 2 (in / eng / out, H = hammer, IH = inverted hammer) and
   swing highs/lows (intact, swept = wick and close back, broken = body close).
 

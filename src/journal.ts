@@ -29,13 +29,15 @@ function serverStamp(brokerT: number): string {
   return new Date(brokerT * 1000).toISOString().slice(0, 16).replace('T', ' ');
 }
 
-/** Session times of a journal day, as broker times. Asia 01:00-07:00 UTC+3; the trading window
- *  is 07:00-14:00 UTC+3 while New York is on summer time, 08:00-15:00 otherwise. */
+/** Session times of a journal day, as broker times (UTC+3 below). Asia runs from the session open
+ *  (18:00 New York) to 08:45: 01:00-08:45 while New York is on summer time, 02:00-09:45 otherwise.
+ *  The trading window is 07:00-14:00, or 08:00-15:00. */
 export function sessionsOf(day: string) {
   const midnight = Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10)) / 1000; // journal clock
   const dst = usDst(midnight - J + 12 * 3600);
   const at = (h: number) => fromJournal(midnight + h * 3600);
-  return { dst, asia: [at(1), at(7)] as const, window: dst ? [at(7), at(14)] as const : [at(8), at(15)] as const };
+  const late = dst ? 0 : 1; // an hour later when New York is on winter time
+  return { dst, asia: [at(1 + late), at(8.75 + late)] as const, window: [at(7 + late), at(14 + late)] as const };
 }
 
 export const roleOf = (d: Drawing) => d.journal?.role ?? '';

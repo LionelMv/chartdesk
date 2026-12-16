@@ -66,6 +66,15 @@ export const toDisplay = (brokerT: number) => brokerT + shiftAt(brokerT);
 /** Inverse of toDisplay (exact except inside a DST jump). */
 export const fromDisplay = (shownT: number) => shownT - shiftAt(shownT - shiftAt(shownT));
 
+/** "UTC+3", "UTC+5:30", "UTC" for what the chart shows at this broker time. */
+export function offsetLabel(brokerT: number): string {
+  const utc = brokerToUtc(brokerT);
+  const off = displayTz === 'broker' ? brokerT - utc : zoneOffset(utc, displayTz);
+  if (!off) return 'UTC';
+  const a = Math.abs(off), m = Math.round(a / 60) % 60;
+  return `UTC${off < 0 ? '−' : '+'}${Math.floor(a / 3600)}${m ? ':' + String(m).padStart(2, '0') : ''}`;
+}
+
 export function zoneLabel(): string {
   return displayTz === 'broker' ? 'broker server time' : displayTz;
 }

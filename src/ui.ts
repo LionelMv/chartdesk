@@ -219,7 +219,7 @@ export function initUi(ctx: Ctx) {
     const o: Overlays = { ...DEFAULT_OVERLAYS, ...(s.overlays ?? {}) };
     box.appendChild(el('div', { class: 'pop-title' }, 'Overlays'));
     const items: [keyof Overlays, string, string][] = [
-      ['asia', 'Asia high / low', '01:00-07:00 UTC+3, up to 1H'],
+      ['asia', 'Asia high / low', 'session open to 08:45: 01:00-08:45 UTC+3 (02:00-09:45 when US summer time is off), up to 1H'],
       ['window', 'Trading window', '07:00-14:00 UTC+3 (08:00-15:00 when US summer time is off), up to 1H'],
       ['crt', 'CRT markers', 'on candle 2: in / eng / out, H = hammer, IH = inverted hammer'],
       ['swings', 'Swing highs / lows', 'intact, swept (wick, closed back) or broken (body close)'],
@@ -717,11 +717,11 @@ export function initUi(ctx: Ctx) {
   }
 
   // ---- chart settings (candles, canvas, time zone) ---------------------------------------------------
-  function openChartSettings() {
+  function openChartSettings(start: 'symbol' | 'canvas' | 'tz' = 'symbol') {
     const s = ctx.settings();
     const original = clone(s.chart);
     let w: ChartSettings = clone(s.chart);
-    let tab: 'symbol' | 'canvas' | 'tz' = 'symbol';
+    let tab: 'symbol' | 'canvas' | 'tz' = start;
     let committed = false;
     const sym = ctx.symbol();
     let session: SessionMode = s.sessions?.[sym] ?? defaultSession(sym);

@@ -3,7 +3,7 @@ import {
 } from 'lightweight-charts';
 import { api } from './api';
 import { describe, fmtTime, normalize } from './drawings';
-import { fromDisplay, setZones, toDisplay, zoneLabel } from './tz';
+import { fromDisplay, offsetLabel, setZones, toDisplay, zoneLabel } from './tz';
 import { BarIndex, DrawingManager } from './manager';
 import { ALL_TFS, DEFAULT_CHART, TF_LABEL, TF_SEC, TOOL_INFO, type Bars, type ChartSettings, type Drawing, type Settings, type SessionMode, type SymbolMeta, type TF, DEFAULT_OVERLAYS, defaultSession } from './types';
 import { initUi } from './ui';
@@ -90,6 +90,7 @@ function applyChart(cs: ChartSettings) {
   const zonesChanged = `${cs.timezone}|${cs.dataTz}` !== appliedZones;
   appliedZones = `${cs.timezone}|${cs.dataTz}`;
   setZones(cs.timezone, cs.dataTz);
+  queueMicrotask(updateTzCorner);
   if (bars.t.length && sessionKey(cs.dataTz) !== loadedSession) {
     reloadKeepingView().catch((e) => status(`Could not reload candles: ${e}`));
   } else if (zonesChanged && bars.t.length) {
@@ -347,6 +348,24 @@ function writeView() {
   }, 1000);
 }
 chart.timeScale().subscribeVisibleLogicalRangeChange(writeView);
+
+/** Bottom-right corner (below the price axis): the time zone the chart is shown in, e.g. UTC+3. */
+const tzCorner = $('tzcorner');
+function updateTzCorner() {
+  const n = bars.t.length;
+  const ts = chart.timeScale();
+  tzCorner.style.width = `${chart.priceScale('right').width()}px`;
+  tzCorner.style.height = `${ts.height()}px`;
+  if (!n) { tzCorner.textContent = ''; return; }
+  const r = ts.getVisibleLogicalRange();
+  const i = r ? Math.max(0, Math.min(n - 1, Math.round(r.to))) : n - 1;
+  const label = offsetLabel(bars.t[i]);
+  if (tzCorner.textContent !== label) tzCorner.textContent = label;
+  tzCorner.title = `Chart time zone: ${zoneLabel()} (click to change)`;
+}
+chart.timeScale().subscribeVisibleLogicalRangeChange(updateTzCorner);
+chart.timeScale().subscribeSizeChange(updateTzCorner);
+new ResizeObserver(updateTzCorner).observe($('chart'));
 mgr.onChange = () => {
   if (!drawingsOwner) return;
   drawingsDirty = true;
@@ -532,6 +551,7 @@ window.addEventListener('keydown', (e) => {
 // ---- UI (toolbars, properties) ------------------------------------------------------------------------
 const ui = initUi({ mgr, settings: () => settings, saveSettings, conv: () => mgr.conv(), tf: () => state.tf, symbol: () => state.symbol, applyChart, redrawOverlays: () => overlays.redraw(), journalDir: () => journalDir });
 $('chartSettings').onclick = () => ui.openChartSettings();
+tzCorner.onclick = () => ui.openChartSettings('tz');
 { const onSel = mgr.onSelect; mgr.onSelect = () => { onSel(); writeView(); }; }
 
 // ---- start -----------------------------------------------------------------------------------------

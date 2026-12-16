@@ -308,7 +308,7 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "home": { "type": "string" }, "data": { "type": "string" } } } },
         { "name": "list_days", "description": "Days that have journal markings: counts by role, bias, number of trades.",
           "inputSchema": { "type": "object", "properties": { "symbol": sym } } },
-        { "name": "get_day", "description": "Everything for one trading day: bias, levels by role (KL, targets, wrong-if, range) with exact broker prices, trades with their M1-replayed result, session times, Asia high/low, previous day high/low and the day's 4H candles (same grid as the app).",
+        { "name": "get_day", "description": "Everything for one trading day: bias, levels by role (KL, targets, wrong-if, range) with exact broker prices, trades with their M1-replayed result, session times, Asia high/low (session open to 08:45: 01:00-08:45 UTC+3, 02:00-09:45 when US summer time is off), previous day high/low and the day's 4H candles (same grid as the app).",
           "inputSchema": { "type": "object", "properties": { "symbol": sym, "day": day }, "required": ["day"] } },
         { "name": "get_drawings", "description": "All drawings (optionally filtered by day range or role) with exact prices.",
           "inputSchema": { "type": "object", "properties": { "symbol": sym, "day": day, "from_day": day, "to_day": day,
@@ -512,10 +512,11 @@ impl Server {
         let noon_utc = start - data::server_offset(start, &c.zone) + 9 * 3600;
         let dst = data::us_dst(noon_utc);
         let at = |h: i64| start + h * 3600;
-        let (w0, w1) = if dst { (7, 14) } else { (8, 15) };
+        let late = if dst { 0 } else { 1 }; // an hour later when New York is on winter time
+        let (w0, w1) = (7 + late, 14 + late);
         let mut out = json!({
             "symbol": symbol, "day": day, "bias": bias, "levels": levels, "other_drawings": other, "trades": trades,
-            "sessions": { "us_summer_time": dst, "asia": "01:00-07:00", "window": format!("{w0:02}:00-{w1:02}:00") },
+            "sessions": { "us_summer_time": dst, "asia": format!("{:02}:00-{:02}:45", 1 + late, 8 + late), "window": format!("{w0:02}:00-{w1:02}:00") },
         });
         match self.market.frame(&symbol, "M1") {
             Ok((m1, digits)) => {
@@ -528,7 +529,7 @@ impl Server {
                     let lo = s.iter().min_by(|x, y| x.l.total_cmp(&y.l)).unwrap();
                     json!({ "high": round(hi.h, digits), "high_at": c.fmt(hi.t), "low": round(lo.l, digits), "low_at": c.fmt(lo.t) })
                 };
-                out["asia_range"] = range(at(1), at(7));
+                out["asia_range"] = range(at(1 + late), at(8 + late) + 45 * 60);
                 // previous trading day (Friday for a Monday)
                 let prev = idx(&m1, at(0)).checked_sub(1).map(|k| c.parse(&c.day(m1[k].t)));
                 if let Some(Ok(p0)) = prev {
