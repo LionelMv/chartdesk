@@ -1,6 +1,6 @@
 # ChartDesk
 
-Desktop charting (Rust + Tauri + TradingView's open-source Lightweight Charts) where every drawing is saved with exact prices, so an AI agent can read your markings instead of guessing them from screenshots.
+Desktop charting (Rust + Tauri + the open-source Lightweight Charts library) where every drawing is saved with exact prices, so an AI agent can read your markings instead of guessing them from screenshots.
 
 ## Run
 
@@ -55,9 +55,28 @@ Right-click a tool (or click its star) to add it to the floating favorites bar.
 - Each drawing has a list of timeframes it shows on (eye button on the drawing toolbar).
 - The save button on the drawing toolbar saves the style, text, text position and timeframes as a named template; click a template to apply it.
 - A new drawing reuses the last style you applied to that tool. Its timeframes carry over only if they include the timeframe you are on; otherwise it shows on the current timeframe only.
-- On a higher timeframe, a point drawn inside a candle sits on that candle (as in TradingView).
+- On a higher timeframe, a point drawn inside a candle sits on that candle.
+
+## 4H candles and the gold session
+
+Gold trades from 18:00 to 17:00 New York time. For gold symbols (names starting with `XAU`) the app cuts
+4H candles at the session open: 18:00, 22:00, 02:00, 06:00, 10:00 and 14:00 New York time. On a broker
+server clock of UTC+2/+3 that is 01:00, 05:00 … all year, and 00:00, 04:00 … in the few weeks when the
+US and Europe are on different summer-time dates. MT5's built-in H4 is cut at server midnight instead.
+Change it per symbol in Chart settings → Time zone → "4H candles". It needs the right "Data time zone".
 
 ## Roadmap
 
 - Phase 2: bar replay for backtesting, multi-chart layout.
 - Later: live feed (OANDA practice API or broker), automated backtests.
+
+## Licence (needs a decision)
+
+This project has no licence yet, so nobody else has the right to use, copy or change the code. Before
+sharing it or making the repository public, decide on a licence (for example MIT, or keep it private).
+
+Third-party code keeps its own licence. The chart library used here (`lightweight-charts`, Apache 2.0)
+asks apps that are distributed to users to include its attribution notice and a link to its creator's
+website. The chart logo that did this is turned off, so if the app is ever given to other people, add
+that notice somewhere users can see it (an About box is enough). See `node_modules/lightweight-charts/README.md`
+("License") for the exact wording.

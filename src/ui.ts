@@ -6,7 +6,7 @@ const FONT_SIZES: [string, string][] = [8, 10, 11, 12, 14, 16, 18, 20, 24, 28, 3
 const step = (digits: number) => String(1 / 10 ** digits);
 const fmtNum = (x: number, digits: number) => x.toFixed(digits);
 import type { DrawingManager } from './manager';
-import { ALL_TFS, DEFAULT_CHART, TF_LABEL, TOOL_INFO, type ChartSettings, type Drawing, type Settings, type Style, type TF, type Tool, type ToolType } from './types';
+import { ALL_TFS, DEFAULT_CHART, TF_LABEL, TOOL_INFO, defaultSession, type ChartSettings, type Drawing, type SessionMode, type Settings, type Style, type TF, type Tool, type ToolType } from './types';
 
 interface Ctx {
   mgr: DrawingManager;
@@ -14,6 +14,7 @@ interface Ctx {
   saveSettings: () => void;
   conv: () => Conv;
   tf: () => TF;
+  symbol: () => string;
   applyChart: (c: ChartSettings) => void;
 }
 
@@ -400,7 +401,7 @@ export function initUi(ctx: Ctx) {
   }
 
   interface TplItem { name: string; apply: () => void; remove: () => void }
-  /** TradingView-style "Template ▾" dropdown in a dialog footer. */
+  /** "Template ▾" dropdown in a dialog footer. */
   function templateDropdown(dlg: HTMLElement, items: () => TplItem[], saveAs: (name: string) => void, applyDefault: () => void, defaultLabel = 'Apply default') {
     const btn = el('button', { class: 'btn dd-btn' }, 'Template ▾');
     const menu = el('div', { class: 'dd-menu' });
@@ -653,6 +654,8 @@ export function initUi(ctx: Ctx) {
     let w: ChartSettings = clone(s.chart);
     let tab: 'symbol' | 'canvas' | 'tz' = 'symbol';
     let committed = false;
+    const sym = ctx.symbol();
+    let session: SessionMode = s.sessions?.[sym] ?? defaultSession(sym);
     const sh = dialogShell('Chart settings', () => { if (!committed) ctx.applyChart(original); });
     const live = () => ctx.applyChart(w);
     const render = () => {
@@ -681,7 +684,13 @@ export function initUi(ctx: Ctx) {
         f.section('Time zone');
         f.row('Show chart in', f.select(DISPLAY_ZONES, () => w.timezone, (v) => { w.timezone = v; live(); }));
         f.row('Data time zone', f.select(DATA_ZONES, () => w.dataTz, (v) => { w.dataTz = v; live(); }));
-        sh.body.appendChild(el('p', { class: 'muted' }, 'The CSV times are your broker\'s server time. Set "Data time zone" to your broker\'s server zone (Exness uses UTC+0), then choose the zone you want the chart shown in. Saved drawings keep broker times, so changing the zone never moves them.'));
+        sh.body.appendChild(el('p', { class: 'muted' }, 'The CSV times are your broker\'s server time. Set "Data time zone" to your broker\'s server zone, then choose the zone you want the chart shown in. Saved drawings keep broker times, so changing the zone never moves them.'));
+        f.section(`4H candles for ${sym}`);
+        f.row('Start at', f.select([
+          ['ny18', '18:00 New York (gold session)'],
+          ['server', 'Server midnight (same as MT5)'],
+        ], () => session, (v) => { session = v as SessionMode; }));
+        sh.body.appendChild(el('p', { class: 'muted' }, 'Gold trades from 18:00 to 17:00 New York time. "18:00 New York" cuts 4H candles at 18:00, 22:00, 02:00… New York, so they stay the same all year (they move by an hour in a zone without summer time). MT5\'s own H4 is cut at server midnight instead. Needs the right data time zone.'));
       }
     };
     render();
@@ -702,7 +711,14 @@ export function initUi(ctx: Ctx) {
     const cancel = el('button', { class: 'btn' }, 'Cancel');
     const ok = el('button', { class: 'btn accent' }, 'OK');
     cancel.onclick = sh.close;
-    ok.onclick = () => { committed = true; s.chart = w; ctx.saveSettings(); sh.close(); };
+    ok.onclick = () => {
+      committed = true;
+      s.chart = w;
+      s.sessions = { ...(s.sessions ?? {}), [sym]: session };
+      ctx.saveSettings();
+      sh.close();
+      ctx.applyChart(w);
+    };
     sh.foot.append(tpl, el('div', { class: 'spacer' }), cancel, ok);
   }
 

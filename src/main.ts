@@ -5,7 +5,7 @@ import { api } from './api';
 import { describe, fmtTime, normalize } from './drawings';
 import { fromDisplay, setZones, toDisplay, zoneLabel } from './tz';
 import { BarIndex, DrawingManager } from './manager';
-import { ALL_TFS, DEFAULT_CHART, TF_LABEL, TF_SEC, TOOL_INFO, type Bars, type ChartSettings, type Drawing, type Settings, type SymbolMeta, type TF } from './types';
+import { ALL_TFS, DEFAULT_CHART, TF_LABEL, TF_SEC, TOOL_INFO, type Bars, type ChartSettings, type Drawing, type Settings, type SessionMode, type SymbolMeta, type TF, defaultSession } from './types';
 import { initUi } from './ui';
 import { dropdown, parseDateTime } from './widgets';
 
@@ -50,7 +50,7 @@ function keepBroken(folder: string, name: string, raw: string) {
 const chartEl = $('chart');
 const chart = createChart(chartEl, {
   autoSize: true,
-  layout: { background: { color: '#131722' }, textColor: '#b2b5be', fontSize: 12, attributionLogo: true },
+  layout: { background: { color: '#131722' }, textColor: '#b2b5be', fontSize: 12, attributionLogo: false },
   grid: { vertLines: { color: 'rgba(42,46,57,0.5)' }, horzLines: { color: 'rgba(42,46,57,0.5)' } },
   crosshair: {
     mode: CrosshairMode.Normal,
@@ -78,14 +78,19 @@ function applyChart(cs: ChartSettings) {
     wickUpColor: cs.upWick,
     wickDownColor: cs.downWick,
   });
+  // Legend and axis text: dark on a light background, light on a dark one.
+  const light = isLight(cs.background);
+  chartEl.parentElement?.style.setProperty('--legend', light ? '#131722' : '#d1d4dc');
   chart.applyOptions({
-    layout: { background: { color: cs.background } },
+    layout: { background: { color: cs.background }, textColor: light ? '#434651' : '#b2b5be' },
     grid: { vertLines: { visible: cs.vertGrid, color: cs.vertGridColor }, horzLines: { visible: cs.horzGrid, color: cs.horzGridColor } },
   });
   const zonesChanged = `${cs.timezone}|${cs.dataTz}` !== appliedZones;
   appliedZones = `${cs.timezone}|${cs.dataTz}`;
   setZones(cs.timezone, cs.dataTz);
-  if (zonesChanged && bars.t.length) {
+  if (bars.t.length && sessionKey(cs.dataTz) !== loadedSession) {
+    reloadKeepingView().catch((e) => status(`Could not reload candles: ${e}`));
+  } else if (zonesChanged && bars.t.length) {
     const r = chart.timeScale().getVisibleLogicalRange();
     series.setData(toData({ t: bars.t, o: bars.o, h: bars.h, l: bars.l, c: bars.c, v: [], at_start: state.atStart, at_end: state.atEnd }));
     if (r) chart.timeScale().setVisibleLogicalRange(r);
@@ -93,6 +98,30 @@ function applyChart(cs: ChartSettings) {
   mgr?.redraw();
 }
 let appliedZones = '';
+
+function isLight(hex: string): boolean {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex);
+  if (!m) return false;
+  const [r, g, b] = m.slice(1).map((x) => parseInt(x, 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6;
+}
+
+/** How 4H candles are cut for the current symbol, as the backend expects it. */
+function sessionMode(): SessionMode {
+  return settings.sessions?.[state.symbol] ?? defaultSession(state.symbol);
+}
+function sessionKey(dataTz = settings.chart.dataTz): string {
+  return sessionMode() === 'ny18' ? `ny18:${dataTz}` : 'server';
+}
+let loadedSession = '';
+async function reloadKeepingView() {
+  const r = chart.timeScale().getVisibleLogicalRange();
+  const following = state.atEnd && r != null && r.to >= bars.t.length - 2;
+  const width = r ? Math.max(40, Math.min(400, r.to - r.from)) : 120;
+  const center = r ? bars.fromLogical(Math.round((r.from + r.to) / 2)) : null;
+  if (following || center == null) await loadWindow('latest', null, width);
+  else await loadWindow('around', center, width);
+}
 
 const bars = new BarIndex();
 const mgr = new DrawingManager(chart, series, bars, chartEl, () => settings);
@@ -128,7 +157,8 @@ function setBars(b: Bars) {
 async function loadWindow(mode: 'latest' | 'around', t: number | null, barsVisible = 120) {
   state.busy = true;
   try {
-    const b = await api.bars(state.symbol, state.tf, mode, t, CHUNK);
+    loadedSession = sessionKey();
+    const b = await api.bars(state.symbol, state.tf, mode, t, CHUNK, loadedSession);
     setBars(b);
     const n = b.t.length;
     let to = n + 5;
@@ -148,7 +178,7 @@ async function loadMore(dir: 'older' | 'newer') {
     const ts = chart.timeScale();
     const range = ts.getVisibleLogicalRange();
     if (dir === 'older') {
-      const b = await api.bars(state.symbol, state.tf, 'before', bars.t[0], CHUNK);
+      const b = await api.bars(state.symbol, state.tf, 'before', bars.t[0], CHUNK, loadedSession);
       const added = b.t.length;
       const merged: Bars = {
         t: b.t.concat(bars.t), o: b.o.concat(bars.o), h: b.h.concat(bars.h), l: b.l.concat(bars.l), c: b.c.concat(bars.c),
@@ -157,7 +187,7 @@ async function loadMore(dir: 'older' | 'newer') {
       setBars(merged);
       if (range) ts.setVisibleLogicalRange({ from: (range.from + added) as Logical, to: (range.to + added) as Logical });
     } else {
-      const b = await api.bars(state.symbol, state.tf, 'after', bars.t[bars.t.length - 1], CHUNK);
+      const b = await api.bars(state.symbol, state.tf, 'after', bars.t[bars.t.length - 1], CHUNK, loadedSession);
       const merged: Bars = {
         t: bars.t.concat(b.t), o: bars.o.concat(b.o), h: bars.h.concat(b.h), l: bars.l.concat(b.l), c: bars.c.concat(b.c),
         v: [], at_start: state.atStart, at_end: b.at_end,
@@ -183,11 +213,12 @@ function updateLegend(d: CandlestickData | null) {
   if (!d && n) d = { time: bars.t[n - 1] as UTCTimestamp, open: bars.o[n - 1], high: bars.h[n - 1], low: bars.l[n - 1], close: bars.c[n - 1] };
   const dg = state.meta?.digits ?? 2;
   const f = (x: number) => x.toFixed(dg);
-  const head = `<b>${escapeHtml(state.symbol)}</b> · ${TF_LABEL[state.tf]}`;
+  const head = `<span class="sym">${escapeHtml(state.symbol)}</span><span class="lbl tf">· ${TF_LABEL[state.tf]}</span>`;
   if (!d) { $('legend').innerHTML = head; return; }
   const chg = d.close - d.open;
   const cls = chg >= 0 ? 'up' : 'down';
-  $('legend').innerHTML = `${head} <span class="${cls}">O <i>${f(d.open)}</i> H <i>${f(d.high)}</i> L <i>${f(d.low)}</i> C <i>${f(d.close)}</i> ${chg >= 0 ? '+' : ''}${f(chg)} (${((chg / d.open) * 100).toFixed(2)}%)</span>`;
+  const v = (k: string, x: number) => `<span class="lbl">${k}</span><i>${f(x)}</i>`;
+  $('legend').innerHTML = `${head}<span class="${cls}">${v('O', d.open)}${v('H', d.high)}${v('L', d.low)}${v('C', d.close)}<i>${chg >= 0 ? '+' : ''}${f(chg)} (${((chg / d.open) * 100).toFixed(2)}%)</i></span>`;
 }
 chart.subscribeCrosshairMove((p) => updateLegend((p.seriesData.get(series) as CandlestickData) ?? null));
 
@@ -336,6 +367,9 @@ function aiText(): string {
   const lines = [
     `Chart: ${state.symbol}, currently viewing ${TF_LABEL[state.tf]}. All times below are broker server time (data time zone: ${settings.chart.dataTz}); the chart is displayed in ${zoneLabel()}.`,
   ];
+  lines.push(sessionMode() === 'ny18'
+    ? '4H candles start at 18:00 New York time (the gold session open), not at server midnight as in MT5.'
+    : '4H candles start at server midnight, as in MT5.');
   if (r && bars.t.length) {
     lines.push(`Visible range: ${fmtTime(bars.fromLogical(Math.max(0, Math.round(r.from))))} → ${fmtTime(bars.fromLogical(Math.min(bars.t.length - 1, Math.round(r.to))))}. Last close: ${bars.c[bars.c.length - 1]?.toFixed(digits)}.`);
   }
@@ -375,7 +409,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 // ---- UI (toolbars, properties) ------------------------------------------------------------------------
-const ui = initUi({ mgr, settings: () => settings, saveSettings, conv: () => mgr.conv(), tf: () => state.tf, applyChart });
+const ui = initUi({ mgr, settings: () => settings, saveSettings, conv: () => mgr.conv(), tf: () => state.tf, symbol: () => state.symbol, applyChart });
 $('chartSettings').onclick = () => ui.openChartSettings();
 
 // ---- start -----------------------------------------------------------------------------------------

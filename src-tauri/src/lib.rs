@@ -48,7 +48,11 @@ impl AppState {
     }
 
     pub fn frame(&self, name: &str, tf: &str) -> Result<Arc<Vec<data::Bar>>, String> {
-        let key = (name.to_string(), tf.to_string());
+        self.frame_session(name, tf, &data::Session::Server)
+    }
+
+    pub fn frame_session(&self, name: &str, tf: &str, session: &data::Session) -> Result<Arc<Vec<data::Bar>>, String> {
+        let key = (name.to_string(), format!("{tf}|{}", session.key()));
         if let Some(f) = self.frames.lock().unwrap().get(&key) {
             return Ok(f.clone());
         }
@@ -57,7 +61,7 @@ impl AppState {
         let f = Arc::new(if secs <= s.base_sec {
             s.bars.clone()
         } else {
-            data::resample(&s.bars, tf)
+            data::resample_session(&s.bars, tf, session)
         });
         let mut frames = self.frames.lock().unwrap();
         // Only keep the frames of the symbol in use, so memory stays bounded.
@@ -129,10 +133,11 @@ async fn get_bars(
     mode: String,
     t: Option<i64>,
     count: usize,
+    session: Option<String>,
 ) -> Result<BarsOut, String> {
     let st = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let f = st.frame(&symbol, &tf)?;
+        let f = st.frame_session(&symbol, &tf, &data::Session::parse(session.as_deref()))?;
         Ok(data::window(&f, &mode, t, count.min(200_000)))
     })
     .await

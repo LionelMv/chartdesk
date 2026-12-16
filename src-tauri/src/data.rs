@@ -320,11 +320,99 @@ fn bucket(tf: &str, secs: i64, t: i64) -> i64 {
     }
 }
 
+// ---- session-anchored candles --------------------------------------------------------------
+// Gold trades 18:00 to 17:00 New York time. Charts built on that session open their 4H candles at
+// 18:00, 22:00, 02:00 ... New York time, which on a broker's server clock moves when New York and
+// the server change daylight saving on different dates.
+
+/// Unix time of the n-th (1-based) Sunday of a month, or the last one when n == 0, at 00:00 UTC.
+fn sunday(y: i64, m: i64, n: i64) -> i64 {
+    if n == 0 {
+        let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+        let last = days_from_civil(ny, nm, 1) - 1;
+        let wd = (last + 4).rem_euclid(7); // 0 = Sunday
+        return (last - wd) * 86400;
+    }
+    let first = days_from_civil(y, m, 1);
+    let wd = (first + 4).rem_euclid(7);
+    (first + (7 - wd) % 7 + 7 * (n - 1)) * 86400
+}
+
+/// US daylight saving: 2nd Sunday of March 02:00 local to 1st Sunday of November 02:00 local.
+pub fn us_dst(utc: i64) -> bool {
+    let (y, _, _) = civil_from_days(utc.div_euclid(86400));
+    utc >= sunday(y, 3, 2) + 7 * 3600 && utc < sunday(y, 11, 1) + 6 * 3600
+}
+
+/// EU summer time: last Sunday of March 01:00 UTC to last Sunday of October 01:00 UTC.
+pub fn eu_dst(utc: i64) -> bool {
+    let (y, _, _) = civil_from_days(utc.div_euclid(86400));
+    utc >= sunday(y, 3, 0) + 3600 && utc < sunday(y, 10, 0) + 3600
+}
+
+fn ny_offset(utc: i64) -> i64 {
+    if us_dst(utc) { -4 * 3600 } else { -5 * 3600 }
+}
+
+/// Offset of the broker's server clock from UTC. Zones: UTC, EET (UTC+2/+3 with EU summer
+/// time, most MT5 brokers), nyclose (New York + 7h) or a fixed UTC+x / UTC-x.
+pub fn server_offset(server_t: i64, zone: &str) -> i64 {
+    match zone {
+        "EET" => if eu_dst(server_t - 2 * 3600) { 3 * 3600 } else { 2 * 3600 },
+        "nyclose" => ny_offset(server_t - 2 * 3600) + 7 * 3600,
+        z => z
+            .strip_prefix("UTC")
+            .and_then(|h| h.parse::<f64>().ok())
+            .map(|h| (h * 3600.0).round() as i64)
+            .unwrap_or(0),
+    }
+}
+
+/// How candles of a timeframe are cut. `Server`: on the server clock (as MT5 does).
+/// `NewYork18`: 4H candles start at 18:00 New York (the gold session open).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Session {
+    Server,
+    NewYork18 { zone: String },
+}
+
+impl Session {
+    /// Parses "server" or "ny18:<zone>" (e.g. "ny18:EET").
+    pub fn parse(s: Option<&str>) -> Session {
+        match s.and_then(|s| s.strip_prefix("ny18:")) {
+            Some(z) => Session::NewYork18 { zone: z.to_string() },
+            None => Session::Server,
+        }
+    }
+    pub fn key(&self) -> String {
+        match self {
+            Session::Server => "server".into(),
+            Session::NewYork18 { zone } => format!("ny18:{zone}"),
+        }
+    }
+}
+
+fn session_bucket(tf: &str, secs: i64, t: i64, session: &Session) -> i64 {
+    match (tf, session) {
+        ("H4", Session::NewYork18 { zone }) => {
+            let utc = t - server_offset(t, zone);
+            let ny = utc + ny_offset(utc);
+            // 18:00 is 2h past a multiple of 4h, so candles start at 18, 22, 02, 06, 10, 14 New York.
+            t - (ny - 2 * 3600).rem_euclid(4 * 3600)
+        }
+        _ => bucket(tf, secs, t),
+    }
+}
+
 pub fn resample(bars: &[Bar], tf: &str) -> Vec<Bar> {
+    resample_session(bars, tf, &Session::Server)
+}
+
+pub fn resample_session(bars: &[Bar], tf: &str, session: &Session) -> Vec<Bar> {
     let secs = tf_seconds(tf).unwrap_or(60);
     let mut out: Vec<Bar> = Vec::with_capacity(bars.len() / (secs / 60).max(1) as usize + 1);
     for b in bars {
-        let k = bucket(tf, secs, b.t);
+        let k = session_bucket(tf, secs, b.t, session);
         match out.last_mut() {
             Some(last) if last.t == k => {
                 last.h = last.h.max(b.h);
@@ -419,6 +507,35 @@ mod tests {
         assert_eq!(w[0].t, base - 86400); // Monday 2018-01-01
         let mn = resample(&bars, "MN");
         assert_eq!(mn[0].t, days_from_civil(2018, 1, 1) * 86400);
+    }
+
+    #[test]
+    fn dst_rules() {
+        let at = |y: i64, m: i64, d: i64, h: i64| days_from_civil(y, m, d) * 86400 + h * 3600;
+        assert!(!us_dst(at(2026, 3, 8, 6)) && us_dst(at(2026, 3, 8, 7))); // 2nd Sun Mar, 02:00 EST
+        assert!(us_dst(at(2026, 11, 1, 5)) && !us_dst(at(2026, 11, 1, 6))); // 1st Sun Nov, 02:00 EDT
+        assert!(!eu_dst(at(2026, 3, 29, 0)) && eu_dst(at(2026, 3, 29, 1))); // last Sun Mar
+        assert!(eu_dst(at(2026, 10, 25, 0)) && !eu_dst(at(2026, 10, 25, 1))); // last Sun Oct
+    }
+
+    #[test]
+    fn gold_h4_starts_at_new_york_18() {
+        // Server clock = EET. The session opens 01:00 server, but 00:00 in the US/EU DST gap weeks.
+        let s = Session::parse(Some("ny18:EET"));
+        let srv = |y: i64, m: i64, d: i64, h: i64, mi: i64| days_from_civil(y, m, d) * 86400 + h * 3600 + mi * 60;
+        let k = |t| session_bucket("H4", 14400, t, &s);
+        for (y, m, d) in [(2026, 12, 1), (2026, 7, 7)] {
+            // winter and summer: candles at 01, 05, 09, 13, 17, 21 server
+            assert_eq!(k(srv(y, m, d, 1, 0)), srv(y, m, d, 1, 0));
+            assert_eq!(k(srv(y, m, d, 4, 59)), srv(y, m, d, 1, 0));
+            assert_eq!(k(srv(y, m, d, 5, 0)), srv(y, m, d, 5, 0));
+            assert_eq!(k(srv(y, m, d, 23, 59)), srv(y, m, d, 21, 0));
+        }
+        // 2026-03-16: US on summer time, EU not yet: session opens 00:00 server
+        assert_eq!(k(srv(2026, 3, 16, 0, 0)), srv(2026, 3, 16, 0, 0));
+        assert_eq!(k(srv(2026, 3, 16, 4, 0)), srv(2026, 3, 16, 4, 0));
+        // server mode keeps the plain server-clock candles
+        assert_eq!(session_bucket("H4", 14400, srv(2026, 12, 1, 1, 0), &Session::Server), srv(2026, 12, 1, 0, 0));
     }
 
     #[test]

@@ -162,7 +162,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
     const size = this.chart.paneSize();
     return {
       x: (t) => {
-        // Like TradingView: a time inside a bar sits on that bar, so a line drawn at 15:00 on 15m
+        // A time inside a bar sits on that bar, so a line drawn at 15:00 on 15m
         // starts at the 12:00 candle on 4H. Outside the loaded bars, interpolate.
         const l = this.bars.toLogical(t);
         if (l == null) return null;
@@ -235,7 +235,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
       snapped = true;
     }
     if (e.shiftKey && anchor) { price = anchor.price; snapped = false; }
-    price = Number(price.toFixed(this.digits)); // like TradingView: prices land on the symbol's tick
+    price = Number(price.toFixed(this.digits)); // prices land on the symbol's tick size
     const pt = { time: this.bars.fromLogical(li), price };
     this.snapMark = snapped ? pt : null;
     return pt;
@@ -551,14 +551,14 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
   private buildAxisViews() {
     const c = this.conv();
     const pv: ISeriesPrimitiveAxisView[] = [];
-    const tv: ISeriesPrimitiveAxisView[] = [];
+    const timeViews: ISeriesPrimitiveAxisView[] = [];
     const price = (p: number, color: string) => {
       const y = c.y(p);
       if (y != null) pv.push({ coordinate: () => y, text: () => fmt(p, this.digits), textColor: () => '#ffffff', backColor: () => color });
     };
     const time = (t: number) => {
       const x = c.x(t);
-      if (x != null) tv.push({ coordinate: () => x, text: () => fmtTime(toDisplay(t)), textColor: () => '#ffffff', backColor: () => '#2962ff' });
+      if (x != null) timeViews.push({ coordinate: () => x, text: () => fmtTime(toDisplay(t)), textColor: () => '#ffffff', backColor: () => '#2962ff' });
     };
     for (const d of this.visibleDrawings()) {
       if ((d.type === 'hline' || d.type === 'hray') && d.style.showPrice) price(d.points[0].price, d.style.color);
@@ -586,6 +586,6 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
       }
     }
     this.priceViews = pv;
-    this.timeViews = tv;
+    this.timeViews = timeViews;
   }
 }

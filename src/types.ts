@@ -84,7 +84,7 @@ export const DEFAULT_CHART: ChartSettings = {
   vertGrid: true, vertGridColor: '#1f2330',
   horzGrid: true, horzGridColor: '#1f2330',
   timezone: 'broker',
-  dataTz: 'UTC',
+  dataTz: 'EET',
 };
 
 export interface ChartTemplate { id: string; name: string; chart: ChartSettings }
@@ -101,7 +101,14 @@ export interface Settings {
   stayInDrawMode: boolean;
   symbol?: string;
   tf?: TF;
+  /** How 4H candles are cut, per symbol (default: 'ny18' for gold, 'server' otherwise). */
+  sessions?: Record<string, SessionMode>;
 }
+
+/** 'server': candles follow the broker's server clock (as MT5).
+ *  'ny18': 4H candles start at 18:00 New York (the gold session open), whatever the season. */
+export type SessionMode = 'server' | 'ny18';
+export const defaultSession = (symbol: string): SessionMode => (/^XAU/i.test(symbol) ? 'ny18' : 'server');
 
 export interface Bars { t: number[]; o: number[]; h: number[]; l: number[]; c: number[]; v: number[]; at_start: boolean; at_end: boolean }
 

@@ -12,8 +12,8 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 
 // ---- browser fallback -------------------------------------------------------
 const devCache = new Map<string, Promise<{ digits: number; base_sec: number; bars: Bars }>>();
-function devFrame(symbol: string, tf: string) {
-  const key = `${symbol}_${tf}`;
+function devFrame(symbol: string, tf: string, session = 'server') {
+  const key = `${symbol}_${tf}${tf === 'H4' && session.startsWith('ny18') ? '_ny18' : ''}`;
   if (!devCache.has(key)) devCache.set(key, fetch(`/dev/${key}.json`).then((r) => r.json()));
   return devCache.get(key)!;
 }
@@ -58,9 +58,9 @@ export const api = {
     return invoke('open_symbol', { symbol });
   },
 
-  async bars(symbol: string, tf: TF, mode: 'latest' | 'before' | 'after' | 'around', t: number | null, count: number): Promise<Bars> {
+  async bars(symbol: string, tf: TF, mode: 'latest' | 'before' | 'after' | 'around', t: number | null, count: number, session = 'server'): Promise<Bars> {
     if (!inTauri) {
-      const b = (await devFrame(symbol, tf)).bars;
+      const b = (await devFrame(symbol, tf, session)).bars;
       const n = b.t.length;
       const lower = (x: number) => { let lo = 0, hi = n; while (lo < hi) { const m = (lo + hi) >> 1; if (b.t[m] < x) lo = m + 1; else hi = m; } return lo; };
       if (mode === 'before' && t != null) { const hi = lower(t); return sliceBars(b, Math.max(0, hi - count), hi); }
@@ -68,7 +68,7 @@ export const api = {
       if (mode === 'around' && t != null) { const mid = lower(t); const hi = Math.min(n, Math.max(0, mid - (count >> 1)) + count); return sliceBars(b, Math.max(0, hi - count), hi); }
       return sliceBars(b, Math.max(0, n - count), n);
     }
-    return invoke('get_bars', { symbol, tf, mode, t, count });
+    return invoke('get_bars', { symbol, tf, mode, t, count, session });
   },
 
   async readStore(folder: string, name: string): Promise<string | null> {

@@ -67,9 +67,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 #chartwrap { position: relative; flex: 1; min-width: 0; }
 #chart { position: absolute; inset: 0; }
 #legend {
-  position: absolute; left: 10px; top: 8px; z-index: 3; pointer-events: none; font-size: 13px; color: var(--text);
+  position: absolute; left: 10px; top: 8px; z-index: 3; pointer-events: none; font-size: 13px; color: var(--legend, var(--text));
 }
-#legend i { font-style: normal; margin-right: 6px; }
+#legend i { font-style: normal; margin-right: 8px; }
+/* symbol name and O/H/L/C labels: plain font, a little larger */
+#legend .sym, #legend .lbl { font-family: "Noto Sans", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
+#legend .sym { font-size: 15px; font-weight: 600; letter-spacing: .2px; }
+#legend .lbl { font-size: 14px; margin-right: 3px; color: var(--legend, var(--text)); }
+#legend .tf { margin: 0 12px 0 6px; }
 #legend .up i { color: var(--up); }
 #legend .down i { color: var(--down); }
 
@@ -154,7 +159,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 .levels .lvl { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
 
 /* Crosshair cursor on the chart by default (the chart sets its own cursor only over drawings/candles). */
-#chart > .tv-lightweight-charts { cursor: crosshair; }
+#chart > div { cursor: crosshair; } /* the chart library's root element */
 
 /* ---- dialog tabs, footer template dropdown ---- */
 .btn.icon { width: 30px; padding: 0; display: grid; place-items: center; }
@@ -270,3 +275,11 @@ input[type=checkbox]:checked::after {
 .confirm-layer { position: fixed; inset: 0; z-index: 300; display: grid; place-items: center; background: rgba(0, 0, 0, .35); }
 .dialog.confirm { width: 380px; }
 .dialog.confirm p { margin: 8px 0 4px; line-height: 1.45; }
+
+/* long dropdown labels shrink with an ellipsis instead of widening the dialog */
+.dlg-body { overflow-x: hidden; }
+.dlg-inputs { min-width: 0; }
+.dlg-inputs > .dd { max-width: 100%; min-width: 0; }
+.dd .dd-label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.dd .dd-caret { flex-shrink: 0; }
+.ddmenu .ddi { white-space: nowrap; }

@@ -30,6 +30,7 @@ export function zoneOffset(utc: number, tz: string): number {
 function dataOffset(brokerT: number): number {
   if (dataTz === 'UTC') return 0;
   if (dataTz === 'nyclose') return zoneOffset(brokerT - 7200, 'America/New_York') + 7 * 3600;
+  if (dataTz === 'EET') return zoneOffset(brokerT - 7200, 'Europe/Athens');
   const m = /^UTC([+-]\d+(?:\.\d+)?)$/.exec(dataTz);
   return m ? Math.round(Number(m[1]) * 3600) : 0;
 }
@@ -78,8 +79,9 @@ export const DISPLAY_ZONES: [string, string][] = [
 ];
 
 export const DATA_ZONES: [string, string][] = [
-  ['UTC', 'UTC+0 (e.g. Exness)'],
-  ['nyclose', 'UTC+2 winter / UTC+3 summer (New York close brokers)'],
+  ['EET', 'UTC+2 / +3, EU dates (most MT5 brokers)'],
+  ['nyclose', 'UTC+2 / +3, US dates (New York + 7h)'],
+  ['UTC', 'UTC+0'],
   ['UTC+1', 'Fixed UTC+1'],
   ['UTC+2', 'Fixed UTC+2'],
   ['UTC+3', 'Fixed UTC+3'],

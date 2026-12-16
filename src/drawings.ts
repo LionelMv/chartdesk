@@ -84,7 +84,7 @@ function xy(c: Conv, p: Pt): XY | null {
 }
 
 export function fibPrice(d: Drawing, level: number): number {
-  const [a, b] = d.points; // a = level 1, b = level 0 (TradingView convention)
+  const [a, b] = d.points; // a = level 1, b = level 0 (fib drawn from the 100% point to the 0% point)
   return b.price + (a.price - b.price) * level;
 }
 
