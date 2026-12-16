@@ -333,8 +333,9 @@ function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number
 /** Small pill with the drawing's journal role (KL, T1, WRONG IF ...) at its right end. */
 function drawRoleTag(ctx: CanvasRenderingContext2D, d: Drawing, c: Conv) {
   const role = d.journal?.role;
-  if (!role || d.type === 'long' || d.type === 'short') return;
-  const tag = ROLES.find((r) => r[0] === role)?.[2];
+  if (d.type === 'long' || d.type === 'short') return;
+  const roleTag = role ? ROLES.find((r) => r[0] === role)?.[2] ?? '' : '';
+  const tag = d.author === 'ai' ? (roleTag ? `AI · ${roleTag}` : 'AI') : roleTag;
   if (!tag) return;
   const p = d.points;
   let at: XY | null = null;
@@ -582,6 +583,7 @@ export function describe(d: Drawing, digits: number): Record<string, unknown> {
   if (d.journal?.idea) base.idea = d.journal.idea;
   if (d.journal?.model) base.model = d.journal.model;
   if (d.journal?.note) base.note = d.journal.note;
+  if (d.author === 'ai') base.proposedByAi = true;
   switch (d.type) {
     case 'trendline':
       return { ...base, from: pt(p[0]), to: pt(p[1]), extendLeft: d.style.extendLeft, extendRight: d.style.extendRight };

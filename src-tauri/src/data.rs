@@ -463,7 +463,8 @@ pub struct TradeOut {
     pub exit_t: Option<i64>,
     /// R at the exit (tp = reward/risk, sl = -1, open = marked at the last close).
     pub r: Option<f64>,
-    /// Best excursion in R before the exit.
+    /// Best excursion in R from the fill until the stop is hit or the position ends (also after
+    /// the target, as max_R in the bias research scripts).
     pub max_r: Option<f64>,
 }
 
@@ -496,19 +497,20 @@ pub fn trade_outcome(bars: &[Bar], base_sec: i64, tr: &TradeIn) -> TradeOut {
             (tr.entry - b.l, b.h >= tr.stop, b.l <= tr.target)
         };
         if stop_hit {
-            out.result = "sl";
-            out.exit_t = Some(b.t);
-            out.r = Some(-1.0);
+            if out.result == "unfilled" {
+                out.result = "sl";
+                out.exit_t = Some(b.t);
+                out.r = Some(-1.0);
+            }
             break;
         }
         if risk > 0.0 {
             best = best.max(fav / risk);
         }
-        if tp_hit {
+        if tp_hit && out.result == "unfilled" {
             out.result = "tp";
             out.exit_t = Some(b.t);
             out.r = Some(rr);
-            break;
         }
         last_close = b.c;
         i += 1;
@@ -601,6 +603,8 @@ mod tests {
         let long = TradeIn { id: "a".into(), long: true, t0: 0, t1: 600, entry: 100.0, stop: 98.0, target: 104.0 };
         let o = trade_outcome(&bars, 60, &long);
         assert_eq!((o.result, o.exit_t, o.r), ("tp", Some(120), Some(2.0)));
+        // max R keeps counting after the target until the stop (98) is hit: best high 106.5 -> 3.25R
+        assert_eq!(o.max_r, Some(3.25));
         let short = TradeIn { id: "b".into(), long: false, t0: 0, t1: 600, entry: 102.0, stop: 107.0, target: 96.0 };
         let o = trade_outcome(&bars, 60, &short);
         assert_eq!((o.result, o.fill_t, o.exit_t), ("tp", Some(60), Some(360)));

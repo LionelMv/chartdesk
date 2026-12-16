@@ -1,0 +1,16 @@
+[package]
+name = "chartdesk-mcp"
+version = "0.1.0"
+description = "MCP server: lets AI agents read and propose ChartDesk journal markings"
+edition = "2021"
+
+# Standalone on purpose: no Tauri / WebKit, so it builds on any machine with Rust.
+# It compiles the desktop app's own data.rs and paths.rs (see src/main.rs), so candles,
+# sessions and trade replays are identical to the app's.
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3

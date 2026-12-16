@@ -22,9 +22,15 @@ export function crtAt(b: BarIndex, i: number): Crt | null {
   const o = b.o[i], h = b.h[i], l = b.l[i], c = b.c[i];
   const hi = h > h1, lo = l < l1;
   let dir: 1 | -1, type: CrtType;
-  if (hi && lo) { dir = c >= o ? 1 : -1; type = 'outside'; }
-  else if (hi && c < h1) { dir = -1; type = c < l1 ? 'engulf' : 'inside'; }
-  else if (lo && c > l1) { dir = 1; type = c > h1 ? 'engulf' : 'inside'; }
+  // engulf = swept one side and closed beyond the other (so both sides traded); outside = both
+  // sides traded but closed inside C1 (direction = C2's colour); inside = one side swept, closed back in.
+  if (hi && lo) {
+    if (c > h1) { dir = 1; type = 'engulf'; }
+    else if (c < l1) { dir = -1; type = 'engulf'; }
+    else { dir = c >= o ? 1 : -1; type = 'outside'; }
+  }
+  else if (hi && c < h1) { dir = -1; type = 'inside'; }
+  else if (lo && c > l1) { dir = 1; type = 'inside'; }
   else return null;
   const body = Math.abs(c - o), up = h - Math.max(o, c), dn = Math.min(o, c) - l;
   const hammer = h > l && dn >= 2 * body && up <= body ? 'hammer' : h > l && up >= 2 * body && dn <= body ? 'inverted hammer' : '';

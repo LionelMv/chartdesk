@@ -18,6 +18,7 @@ interface Ctx {
   symbol: () => string;
   applyChart: (c: ChartSettings) => void;
   redrawOverlays: () => void;
+  journalDir: () => string;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -281,6 +282,11 @@ export function initUi(ctx: Ctx) {
     const vis = el('button', { class: 'pbtn wide', title: 'Visibility on timeframes', 'data-pop': '1' }, `${svg(ICONS.eye)}<span>${visSummary(d)}</span>`);
     vis.onclick = () => openPop(vis, (box) => visibilityMenu(box, d));
     add(vis);
+    if (d.author === 'ai') {
+      const acc = el('button', { class: 'pbtn wide accept', title: 'Proposed by an AI agent: keep it as your own drawing' }, 'Accept');
+      acc.onclick = () => { edit((x) => { delete x.author; }); renderProp(); };
+      add(acc);
+    }
     add(btn(ICONS.gear, 'Settings', () => openSettings(d)));
     add(btn(d.locked ? ICONS.lock : ICONS.unlock, d.locked ? 'Unlock' : 'Lock', () => { edit((x) => { x.locked = !x.locked; }); renderProp(); }));
     add(btn(ICONS.clone, 'Clone (Ctrl+C, Ctrl+V)', () => { mgr.copy(); mgr.paste(); }));
@@ -653,8 +659,8 @@ export function initUi(ctx: Ctx) {
       }
       const help = el('p', { class: 'muted' });
       help.textContent = pos
-        ? `Exported to ~/Documents/ChartDesk/journal/${ctx.symbol()}_trades.csv with the result replayed on M1 data. The day's bias comes from a drawing with a "Bias" role on the same day. Times are UTC+3.`
-        : `Exported to ~/Documents/ChartDesk/journal/${ctx.symbol()}_levels.csv. The day is the trading day this marking belongs to (UTC+3); new drawings get the day you are looking at.`;
+        ? `Exported to ${ctx.journalDir()}${ctx.symbol()}_trades.csv with the result replayed on M1 data. The day's bias comes from a drawing with a "Bias" role on the same day. Times are UTC+3.`
+        : `Exported to ${ctx.journalDir()}${ctx.symbol()}_levels.csv. The day is the trading day this marking belongs to (UTC+3); new drawings get the day you are looking at.`;
       body.appendChild(help);
     }
     if (tab === 'visibility') {

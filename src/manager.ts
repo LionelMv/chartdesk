@@ -480,6 +480,20 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
     this.onSelect();
   }
 
+  /** True while a drawing is being created or dragged (outside changes wait). */
+  get busy(): boolean {
+    return this.creating != null || this.drag != null;
+  }
+
+  /** Puts drawings changed from outside on screen; undoable, keeps the selection. */
+  replaceFromOutside(list: Drawing[]) {
+    this.pushUndo(JSON.stringify(this.drawings));
+    this.drawings = list;
+    if (this.selectedId && !list.some((d) => d.id === this.selectedId)) this.selectedId = null;
+    this.requestUpdate();
+    this.onSelect();
+  }
+
   private pushUndo(state: string) {
     this.undoStack.push(state);
     if (this.undoStack.length > 200) this.undoStack.shift();

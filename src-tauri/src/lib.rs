@@ -1,30 +1,14 @@
 pub mod data;
+pub mod paths;
+pub mod store;
 
 use data::{BarsOut, Series, SymbolFiles};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-/// Where CSV exports are read from. Override with CHARTDESK_DATA.
-pub fn data_dir() -> PathBuf {
-    std::env::var_os("CHARTDESK_DATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join("Documents"))
-}
-
-/// Where drawings, settings and the bar cache live. Override with CHARTDESK_HOME.
-/// Kept outside the code folder so personal markings never end up in git.
-pub fn store_dir() -> PathBuf {
-    std::env::var_os("CHARTDESK_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join("Documents").join("ChartDesk"))
-}
-
-fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
-}
+pub use paths::{cache_dir, data_dir, state_dir, store_dir};
 
 #[derive(Default)]
 pub struct AppState {
@@ -42,7 +26,7 @@ impl AppState {
             .find(|s| s.name == name)
             .ok_or_else(|| format!("symbol {name} not found in {}", data_dir().display()))?
             .files;
-        let s = Arc::new(data::load_symbol(name, &files, &store_dir().join("cache"))?);
+        let s = Arc::new(data::load_symbol(name, &files, &cache_dir())?);
         self.symbols.lock().unwrap().insert(name.to_string(), s.clone());
         Ok(s)
     }
@@ -168,14 +152,15 @@ fn write_store(folder: String, name: String, content: String) -> Result<(), Stri
     let dir = store_dir().join(safe_name(&folder)?);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let p = dir.join(safe_name(&name)?);
-    let tmp = dir.join(format!("{}.tmp", safe_name(&name)?));
-    {
-        use std::io::Write;
-        let mut f = fs::File::create(&tmp).map_err(|e| e.to_string())?;
-        f.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
-        f.sync_all().map_err(|e| e.to_string())?;
-    }
-    fs::rename(&tmp, &p).map_err(|e| e.to_string())
+    store::locked(&p, || store::atomic_write(&p, &content))
+}
+
+/// Saves a drawings file, keeping changes made on disk since the app last saw it (`seen`): an
+/// agent's proposal, a git pull. See store::save_drawings. Returns what was written.
+#[tauri::command]
+fn save_drawings(name: String, content: String, base: Option<String>, seen: Option<String>) -> Result<String, String> {
+    let p = store_dir().join("drawings").join(safe_name(&name)?);
+    store::save_drawings(&p, &content, base.as_deref(), seen.as_deref())
 }
 
 /// Plays drawn long/short positions through the symbol's M1 data.
@@ -194,8 +179,19 @@ async fn trade_outcomes(
     .map_err(|e| e.to_string())?
 }
 
+/// Machine-local state for other tools (e.g. view.json for the MCP server: what is on screen).
+#[tauri::command]
+fn write_state(name: String, content: String) -> Result<(), String> {
+    let dir = state_dir();
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    store::atomic_write(&dir.join(safe_name(&name)?), &content)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let home = store_dir();
+    paths::migrate_cache(&home);
+    paths::prepare_home(&home);
     tauri::Builder::default()
         .manage(Arc::new(AppState::default()))
         .invoke_handler(tauri::generate_handler![
@@ -205,7 +201,9 @@ pub fn run() {
             get_bars,
             read_store,
             write_store,
-            trade_outcomes
+            trade_outcomes,
+            write_state,
+            save_drawings
         ])
         .run(tauri::generate_context!())
         .expect("error while running ChartDesk");

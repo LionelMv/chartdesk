@@ -1,3 +1,4 @@
+import { mergeFiles } from './merge';
 // Backend access. Inside the desktop app this calls the Rust commands; in a plain
 // browser (for development and automated tests) it falls back to sample JSON files
 // in public/dev and localStorage.
@@ -76,6 +77,23 @@ export const api = {
   async tradeOutcomes(symbol: string, trades: { id: string; long: boolean; t0: number; t1: number; entry: number; stop: number; target: number }[]): Promise<Outcome[]> {
     if (!inTauri || !trades.length) return [];
     return invoke('trade_outcomes', { symbol, trades });
+  },
+
+  /** Machine-local state for other tools (not part of the journal). */
+  async writeState(name: string, content: string): Promise<void> {
+    if (!inTauri) { localStorage.setItem(`chartdesk-state/${name}`, content); return; }
+    return invoke('write_state', { name, content });
+  },
+
+  /** Saves a drawings file, merged with changes made on disk since `seen`; returns what was written. */
+  async saveDrawings(name: string, content: string, base: string | null, seen: string | null): Promise<string> {
+    if (!inTauri) {
+      const key = `chartdesk/drawings/${name}`;
+      const merged = mergeFiles(base, seen, content, localStorage.getItem(key));
+      localStorage.setItem(key, merged);
+      return merged;
+    }
+    return invoke('save_drawings', { name, content, base, seen });
   },
 
   async readStore(folder: string, name: string): Promise<string | null> {

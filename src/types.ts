@@ -52,6 +52,8 @@ export interface Drawing {
   created: number;
   /** Journal data: which day this marking belongs to and what it means. */
   journal?: Journal;
+  /** 'ai' = proposed by an AI agent (via the MCP server) and not yet accepted. */
+  author?: 'ai';
 }
 
 /** What a drawing means in the bias journal. */

@@ -8,7 +8,7 @@ import { BarIndex, DrawingManager } from './manager';
 import { ALL_TFS, DEFAULT_CHART, TF_LABEL, TF_SEC, TOOL_INFO, type Bars, type ChartSettings, type Drawing, type Settings, type SessionMode, type SymbolMeta, type TF, DEFAULT_OVERLAYS, defaultSession } from './types';
 import { initUi } from './ui';
 import { OverlayLayer } from './overlays';
-import { JOURNAL_README, dayOf, levelsCsv, tradeInputs, tradesCsv } from './journal';
+import { JOURNAL_README, dayOf, levelsCsv, stamp, tradeInputs, tradesCsv } from './journal';
 import { dropdown, parseDateTime } from './widgets';
 
 const CHUNK = 5000;
@@ -259,23 +259,104 @@ function serializeDrawings(symbol: string): string {
     drawings: mgr.drawings.map((d) => ({ summary: describe(d, digits), visibleOn: d.visible, ...d })),
   }, null, 2);
 }
-function flushDrawings(): Promise<void> | undefined {
+// The drawings file can also change from outside (an AI agent proposing levels through the MCP
+// server, a git pull). Per file: `seen` = the file as we last read or wrote it (to notice outside
+// changes); `base` = our own serialization of what we loaded or saved, the base of the three-way
+// merge in the backend's save (src-tauri/src/store.rs). They differ because loading fills in defaults.
+const seen = new Map<string, string | null>();
+const base = new Map<string, string | null>();
+/** Records what is on screen now as the merge base for `owner`'s file. */
+const markBase = (owner: string) => base.set(drawingsFile(owner), serializeDrawings(owner));
+let saving: Promise<void> = Promise.resolve();
+let savingNow = 0;
+
+/** Starts a save of pending edits (if any) and resolves when every queued save is on disk. */
+function flushDrawings(): Promise<void> {
   clearTimeout(drawTimer);
   const owner = drawingsOwner;
-  if (!owner || !drawingsDirty) return;
-  drawingsDirty = false;
-  return api.writeStore('drawings', drawingsFile(owner), serializeDrawings(owner))
-    .then(() => exportJournal(owner))
-    .catch((e) => { drawingsDirty = true; status(`Could not save drawings for ${owner}: ${e}`); });
+  if (owner && drawingsDirty) {
+    drawingsDirty = false;
+    // Captured now, so a symbol switch during the save cannot drop or misdirect it.
+    const file = drawingsFile(owner);
+    const raw = serializeDrawings(owner);
+    savingNow++;
+    saving = saving.then(() => saveOnce(owner, file, raw)).finally(() => { savingNow--; });
+  }
+  return saving;
 }
+
+async function saveOnce(owner: string, file: string, raw: string) {
+  try {
+    const written = await api.saveDrawings(file, raw, base.get(file) ?? null, seen.get(file) ?? null);
+    seen.set(file, written);
+    base.set(file, raw);
+    if (written !== raw && owner === drawingsOwner) {
+      // Someone else changed the file meanwhile and the backend merged it in. Show it now, unless
+      // the user is editing: then treat it as not seen yet (base = what we sent), so the next save
+      // merges it again, or the watcher shows it once the edit is done.
+      if (drawingsDirty || mgr.busy) seen.set(file, raw);
+      else { mgr.replaceFromOutside(parseDrawings(written, file, false)); markBase(owner); announceAi(raw, written); }
+    }
+    if (owner === drawingsOwner) await exportJournal(owner);
+  } catch (e) {
+    if (owner === drawingsOwner) drawingsDirty = true;
+    status(`Could not save drawings for ${owner}: ${e}`);
+  }
+}
+
+function announceAi(before: string | null, after: string) {
+  const had = new Set(parseDrawings(before ?? '{}', '', false).map((d) => d.id));
+  const n = parseDrawings(after, '', false).filter((d) => d.author === 'ai' && !had.has(d.id)).length;
+  if (n) status(`${n} drawing(s) proposed by an AI agent (tagged AI). Select one to accept or delete it.`);
+}
+
+/** Shows changes made to the drawings file from outside, when nothing local is pending. */
+async function watchDrawings() {
+  const owner = drawingsOwner;
+  if (!owner || drawingsDirty || savingNow || mgr.busy || document.hidden) return;
+  const file = drawingsFile(owner);
+  const raw = await api.readStore('drawings', file).catch(() => null);
+  if (owner !== drawingsOwner || drawingsDirty || savingNow || mgr.busy) return;
+  const prev = seen.get(file) ?? null;
+  if (!raw || raw === prev) return;
+  try { JSON.parse(raw); } catch { return; } // half-written or broken: keep what is on screen
+  mgr.replaceFromOutside(parseDrawings(raw, file, false));
+  seen.set(file, raw);
+  markBase(owner);
+  announceAi(prev, raw);
+  exportJournal(owner);
+}
+setInterval(() => { watchDrawings(); }, 2000);
+
+/** view.json (machine-local): what is on screen, so an agent can ask "what am I looking at?". */
+let viewTimer = 0;
+function writeView() {
+  clearTimeout(viewTimer);
+  viewTimer = window.setTimeout(() => {
+    const r = chart.timeScale().getVisibleLogicalRange();
+    const n = bars.t.length;
+    if (!state.symbol || !n || !r) return;
+    const t0 = bars.t[Math.max(0, Math.min(n - 1, Math.round(r.from)))];
+    const t1 = bars.t[Math.max(0, Math.min(n - 1, Math.round(r.to)))];
+    api.writeState('view.json', JSON.stringify({
+      symbol: state.symbol, timeframe: state.tf, from_server: t0, to_server: t1,
+      from_utc3: stamp(t0), to_utc3: stamp(t1), viewed_day: dayOf(t1), last_close: bars.c[n - 1],
+      selected: mgr.selected ? describe(mgr.selected, state.meta?.digits ?? 2) : null,
+      updated: new Date().toISOString(),
+    }, null, 2)).catch(() => {});
+  }, 1000);
+}
+chart.timeScale().subscribeVisibleLogicalRangeChange(writeView);
 mgr.onChange = () => {
   if (!drawingsOwner) return;
   drawingsDirty = true;
   clearTimeout(drawTimer);
   drawTimer = window.setTimeout(flushDrawings, 400);
 };
-/** Rewrites ~/Documents/ChartDesk/journal/<SYMBOL>_levels.csv and _trades.csv from the drawings. */
+/** Rewrites <journal home>/journal/<SYMBOL>_levels.csv and _trades.csv from the drawings. */
 let readmeWritten = false;
+/** Where the CSV exports go (shown in help texts; set from the backend at start). */
+let journalDir = 'the journal folder';
 async function exportJournal(symbol: string) {
   if (symbol !== drawingsOwner) return;
   const list = mgr.drawings.map((d) => JSON.parse(JSON.stringify(d)) as Drawing);
@@ -294,14 +375,21 @@ async function exportJournal(symbol: string) {
 async function readDrawings(symbol: string): Promise<Drawing[]> {
   const file = drawingsFile(symbol);
   const raw = await api.readStore('drawings', file);
-  if (!raw) return [];
+  seen.set(file, raw);
+  return raw ? parseDrawings(raw, file, true) : [];
+}
+
+/** Parses a drawings file. With `report`, problems are shown and a copy of the file is kept. */
+function parseDrawings(raw: string, file: string, report: boolean): Drawing[] {
   let items: unknown[];
   try {
     const parsed = JSON.parse(raw);
     items = Array.isArray(parsed?.drawings) ? parsed.drawings : [];
   } catch (e) {
-    const copy = keepBroken('drawings', file, raw);
-    warnings.push(`Could not read ${file} (${e}). A copy was kept as ${copy}.`);
+    if (report) {
+      const copy = keepBroken('drawings', file, raw);
+      warnings.push(`Could not read ${file} (${e}). A copy was kept as ${copy}.`);
+    }
     return [];
   }
   const list: Drawing[] = [];
@@ -313,7 +401,7 @@ async function readDrawings(symbol: string): Promise<Drawing[]> {
       list.push(normalize(d as Drawing));
     } catch { bad++; }
   }
-  if (bad) {
+  if (bad && report) {
     const copy = keepBroken('drawings', file, raw);
     warnings.push(`Skipped ${bad} unreadable drawing(s) in ${file}. The original was kept as ${copy}.`);
   }
@@ -338,6 +426,7 @@ async function openSymbol(name: string) {
   state.meta = meta;
   symbolDD.setValue(name);
   mgr.digits = meta.digits;
+  markBase(name);
   series.applyOptions({ priceFormat: { type: 'price', precision: meta.digits, minMove: 1 / 10 ** meta.digits } });
   if (!meta.timeframes.includes(state.tf)) state.tf = meta.timeframes.includes('H1') ? 'H1' : meta.timeframes[0];
   mgr.tf = state.tf;
@@ -404,7 +493,7 @@ function aiText(): string {
   if (r && bars.t.length) {
     lines.push(`Visible range: ${fmtTime(bars.fromLogical(Math.max(0, Math.round(r.from))))} → ${fmtTime(bars.fromLogical(Math.min(bars.t.length - 1, Math.round(r.to))))}. Last close: ${bars.c[bars.c.length - 1]?.toFixed(digits)}.`);
   }
-  lines.push('Each drawing may carry a journal "day" (UTC+3) and a "role" (kl, t1-t3, wrong, range_hi/lo, bias_bull/bear). The same data is exported as CSV in ~/Documents/ChartDesk/journal/.');
+  lines.push(`Each drawing may carry a journal "day" (UTC+3) and a "role" (kl, t1-t3, wrong, range_hi/lo, bias_bull/bear). The same data is exported as CSV in ${journalDir}.`);
   lines.push(`Drawings (${mgr.drawings.length}):`);
   mgr.drawings.forEach((d, i) => {
     const { tool, label, ...rest } = describe(d, digits) as Record<string, unknown>;
@@ -441,8 +530,9 @@ window.addEventListener('keydown', (e) => {
 });
 
 // ---- UI (toolbars, properties) ------------------------------------------------------------------------
-const ui = initUi({ mgr, settings: () => settings, saveSettings, conv: () => mgr.conv(), tf: () => state.tf, symbol: () => state.symbol, applyChart, redrawOverlays: () => overlays.redraw() });
+const ui = initUi({ mgr, settings: () => settings, saveSettings, conv: () => mgr.conv(), tf: () => state.tf, symbol: () => state.symbol, applyChart, redrawOverlays: () => overlays.redraw(), journalDir: () => journalDir });
 $('chartSettings').onclick = () => ui.openChartSettings();
+{ const onSel = mgr.onSelect; mgr.onSelect = () => { onSel(); writeView(); }; }
 
 // ---- start -----------------------------------------------------------------------------------------
 (async () => {
@@ -460,6 +550,7 @@ $('chartSettings').onclick = () => ui.openChartSettings();
   }
   applyChart(settings.chart);
   ui.refresh();
+  api.paths().then((p) => { journalDir = `${p.store.replace(/\/$/, '')}/journal/`; }).catch(() => {});
   const syms = await api.listSymbols();
   symbolDD.setOptions(syms.map((s) => [s.name, s.name]));
   if (!syms.length) {
@@ -477,4 +568,4 @@ window.addEventListener('beforeunload', () => { flushDrawings(); flushSettings()
 api.onClose(async () => { await Promise.all([flushDrawings(), flushSettings()]); });
 
 // Exposed for automated tests in the browser build.
-(window as unknown as { chartdesk: unknown }).chartdesk = { mgr, chart, series, bars, state, aiText };
+(window as unknown as { chartdesk: unknown }).chartdesk = { mgr, chart, series, bars, state, aiText, openSymbol };
