@@ -26,6 +26,19 @@ export function zoneOffset(utc: number, tz: string): number {
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - utc;
 }
 
+/** Broker server time -> UTC (unix seconds). */
+export function brokerToUtc(brokerT: number): number {
+  return brokerT - dataOffset(brokerT);
+}
+/** UTC -> broker server time (exact except inside a clock change). */
+export function utcToBroker(utc: number): number {
+  return utc + dataOffset(utc + dataOffset(utc));
+}
+/** True when New York is on summer time at this UTC instant. */
+export function usDst(utc: number): boolean {
+  return zoneOffset(utc, 'America/New_York') === -4 * 3600;
+}
+
 /** Offset of the broker's server clock from UTC. */
 function dataOffset(brokerT: number): number {
   if (dataTz === 'UTC') return 0;

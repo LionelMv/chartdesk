@@ -178,6 +178,22 @@ fn write_store(folder: String, name: String, content: String) -> Result<(), Stri
     fs::rename(&tmp, &p).map_err(|e| e.to_string())
 }
 
+/// Plays drawn long/short positions through the symbol's M1 data.
+#[tauri::command]
+async fn trade_outcomes(
+    state: tauri::State<'_, Arc<AppState>>,
+    symbol: String,
+    trades: Vec<data::TradeIn>,
+) -> Result<Vec<data::TradeOut>, String> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let s = st.series(&symbol)?;
+        Ok(trades.iter().take(5000).map(|t| data::trade_outcome(&s.bars, s.base_sec, t)).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -188,7 +204,8 @@ pub fn run() {
             open_symbol,
             get_bars,
             read_store,
-            write_store
+            write_store,
+            trade_outcomes
         ])
         .run(tauri::generate_context!())
         .expect("error while running ChartDesk");

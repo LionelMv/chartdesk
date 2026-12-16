@@ -1,7 +1,7 @@
 //! Loading MT5 bar exports (CSV), caching them in a binary file, and
 //! building higher timeframes from the base (usually M1) data.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -440,6 +440,90 @@ pub struct BarsOut {
     pub at_end: bool,
 }
 
+// ---- trade outcomes -----------------------------------------------------------------------
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct TradeIn {
+    pub id: String,
+    pub long: bool,
+    /// Entry time and end of the position (server time).
+    pub t0: i64,
+    pub t1: i64,
+    pub entry: f64,
+    pub stop: f64,
+    pub target: f64,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct TradeOut {
+    pub id: String,
+    /// unfilled | tp | sl | open (neither hit by the end of the position)
+    pub result: &'static str,
+    pub fill_t: Option<i64>,
+    pub exit_t: Option<i64>,
+    /// R at the exit (tp = reward/risk, sl = -1, open = marked at the last close).
+    pub r: Option<f64>,
+    /// Best excursion in R before the exit.
+    pub max_r: Option<f64>,
+}
+
+/// Plays a position through the base (M1) bars: fill when price trades at the entry, then
+/// whichever of stop or target is touched first. A bar touching both counts as the stop.
+pub fn trade_outcome(bars: &[Bar], base_sec: i64, tr: &TradeIn) -> TradeOut {
+    let risk = (tr.entry - tr.stop).abs();
+    let mut out = TradeOut { id: tr.id.clone(), result: "unfilled", fill_t: None, exit_t: None, r: None, max_r: None };
+    let start = bars.partition_point(|b| b.t + base_sec <= tr.t0);
+    let end_t = tr.t1.max(tr.t0);
+    let mut i = start;
+    while i < bars.len() && bars[i].t <= end_t {
+        if bars[i].l <= tr.entry && tr.entry <= bars[i].h {
+            break;
+        }
+        i += 1;
+    }
+    if i >= bars.len() || bars[i].t > end_t {
+        return out;
+    }
+    out.fill_t = Some(bars[i].t);
+    let rr = if risk > 0.0 { (tr.target - tr.entry).abs() / risk } else { 0.0 };
+    let mut best = 0.0f64;
+    let mut last_close = tr.entry;
+    while i < bars.len() && bars[i].t <= end_t {
+        let b = &bars[i];
+        let (fav, stop_hit, tp_hit) = if tr.long {
+            (b.h - tr.entry, b.l <= tr.stop, b.h >= tr.target)
+        } else {
+            (tr.entry - b.l, b.h >= tr.stop, b.l <= tr.target)
+        };
+        if stop_hit {
+            out.result = "sl";
+            out.exit_t = Some(b.t);
+            out.r = Some(-1.0);
+            break;
+        }
+        if risk > 0.0 {
+            best = best.max(fav / risk);
+        }
+        if tp_hit {
+            out.result = "tp";
+            out.exit_t = Some(b.t);
+            out.r = Some(rr);
+            break;
+        }
+        last_close = b.c;
+        i += 1;
+    }
+    if out.result == "unfilled" {
+        out.result = "open";
+        if risk > 0.0 {
+            let m = if tr.long { last_close - tr.entry } else { tr.entry - last_close };
+            out.r = Some(m / risk);
+        }
+    }
+    out.max_r = if risk > 0.0 { Some(best) } else { None };
+    out
+}
+
 /// Picks a window of bars. mode: latest | before | after | around (relative to `t`).
 pub fn window(bars: &[Bar], mode: &str, t: Option<i64>, count: usize) -> BarsOut {
     let n = bars.len();
@@ -507,6 +591,23 @@ mod tests {
         assert_eq!(w[0].t, base - 86400); // Monday 2018-01-01
         let mn = resample(&bars, "MN");
         assert_eq!(mn[0].t, days_from_civil(2018, 1, 1) * 86400);
+    }
+
+    #[test]
+    fn trade_outcomes() {
+        // price walks 100, 101, ... 110 then back down
+        let path = [100.0, 102.0, 104.0, 106.0, 103.0, 99.0, 95.0];
+        let bars: Vec<Bar> = path.iter().enumerate().map(|(i, &p)| b(i as i64 * 60, p, p + 0.5, p - 0.5, p)).collect();
+        let long = TradeIn { id: "a".into(), long: true, t0: 0, t1: 600, entry: 100.0, stop: 98.0, target: 104.0 };
+        let o = trade_outcome(&bars, 60, &long);
+        assert_eq!((o.result, o.exit_t, o.r), ("tp", Some(120), Some(2.0)));
+        let short = TradeIn { id: "b".into(), long: false, t0: 0, t1: 600, entry: 102.0, stop: 107.0, target: 96.0 };
+        let o = trade_outcome(&bars, 60, &short);
+        assert_eq!((o.result, o.fill_t, o.exit_t), ("tp", Some(60), Some(360)));
+        let stopped = TradeIn { id: "c".into(), long: true, t0: 180, t1: 600, entry: 106.0, stop: 104.0, target: 112.0 };
+        assert_eq!(trade_outcome(&bars, 60, &stopped).result, "sl");
+        let never = TradeIn { id: "d".into(), long: true, t0: 0, t1: 600, entry: 120.0, stop: 118.0, target: 124.0 };
+        assert_eq!(trade_outcome(&bars, 60, &never).result, "unfilled");
     }
 
     #[test]

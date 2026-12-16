@@ -2,7 +2,7 @@ import type {
   IChartApi, ISeriesApi, ISeriesPrimitive, ISeriesPrimitiveAxisView, IPrimitivePaneView, Logical,
   PrimitiveHoveredItem, SeriesAttachedParameter, Time,
 } from 'lightweight-charts';
-import type { Drawing, Pt, Settings, TF, Tool, ToolType } from './types';
+import type { Drawing, Journal, Pt, Settings, TF, Tool, ToolType } from './types';
 import {
   anchorFor, applyHandle, clicksFor, clone, type Conv, factoryStyle, fmt, fmtTime, handleCursor, hitTest, type Hit, makeDrawing, newId, render,
 } from './drawings';
@@ -57,6 +57,8 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
   onSelect: () => void = () => {};
   onToolChange: () => void = () => {};
   onTextEdit: (d: Drawing, isNew: boolean) => void = () => {};
+  /** Journal data for a new drawing (set by the app: the day being viewed). */
+  newJournal: () => Journal = () => ({});
 
   private requestUpdate: () => void = () => {};
   private creating: Creating | null = null;
@@ -340,6 +342,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
     const visible = def && def.visible.includes(this.tf) ? [...def.visible] : [this.tf];
     if (clicksFor(type) === 2) {
       const d = makeDrawing(type, [pt, { ...pt }], style, visible);
+      if (type !== 'long' && type !== 'short') d.journal = this.newJournal();
       this.pushUndo(JSON.stringify(this.drawings));
       this.drawings.push(d);
       this.selectedId = d.id;
@@ -358,6 +361,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
       points = [pt, { time: t1, price: pt.price + sign * range * 0.08 }, { time: t1, price: pt.price - sign * range * 0.04 }];
     }
     const d = makeDrawing(type, points, style, visible);
+    if (type !== 'long' && type !== 'short') d.journal = this.newJournal();
     if (def && type === 'text') d.text = '';
     this.pushUndo(JSON.stringify(this.drawings));
     this.drawings.push(d);
@@ -511,6 +515,7 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
     const d = clone(this.clipboard);
     d.id = newId();
     d.created = Date.now();
+    if (d.journal?.day) d.journal = { ...d.journal, day: this.newJournal().day ?? d.journal.day };
     this.beginEdit();
     this.drawings.push(d);
     this.selectedId = d.id;

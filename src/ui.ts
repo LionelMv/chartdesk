@@ -1,4 +1,5 @@
 import { clone, DEFAULT_FIB, factoryStyle, fmtTime, newId, normalize, pointSize, type Conv } from './drawings';
+import { dayOf } from './journal';
 import { DATA_ZONES, DISPLAY_ZONES, fromDisplay, toDisplay } from './tz';
 import { colorButton, confirmBox, dateTimeInput, dropdown } from './widgets';
 
@@ -6,7 +7,7 @@ const FONT_SIZES: [string, string][] = [8, 10, 11, 12, 14, 16, 18, 20, 24, 28, 3
 const step = (digits: number) => String(1 / 10 ** digits);
 const fmtNum = (x: number, digits: number) => x.toFixed(digits);
 import type { DrawingManager } from './manager';
-import { ALL_TFS, DEFAULT_CHART, TF_LABEL, TOOL_INFO, defaultSession, type ChartSettings, type Drawing, type SessionMode, type Settings, type Style, type TF, type Tool, type ToolType } from './types';
+import { ALL_TFS, DEFAULT_CHART, TF_LABEL, TOOL_INFO, defaultSession, DEFAULT_OVERLAYS, ROLES, type Overlays, type Role, type ChartSettings, type Drawing, type SessionMode, type Settings, type Style, type TF, type Tool, type ToolType } from './types';
 
 interface Ctx {
   mgr: DrawingManager;
@@ -16,6 +17,7 @@ interface Ctx {
   tf: () => TF;
   symbol: () => string;
   applyChart: (c: ChartSettings) => void;
+  redrawOverlays: () => void;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -204,9 +206,35 @@ export function initUi(ctx: Ctx) {
     pop.hidden = false;
     const wr = wrap.getBoundingClientRect(), ar = anchor.getBoundingClientRect();
     pop.style.left = `${Math.min(ar.left - wr.left, wr.width - pop.offsetWidth - 8)}px`;
-    pop.style.top = `${ar.bottom - wr.top + 6}px`;
+    pop.style.top = `${Math.max(4, ar.bottom - wr.top + 6)}px`;
   }
   function closePop() { pop.hidden = true; }
+
+  // ---- overlays menu (top bar) ----------------------------------------------------------------------
+  const ovBtn = $('overlaysBtn');
+  ovBtn.onclick = () => (pop.hidden ? openPop(ovBtn, overlaysMenu) : closePop());
+  function overlaysMenu(box: HTMLElement) {
+    const s = ctx.settings();
+    const o: Overlays = { ...DEFAULT_OVERLAYS, ...(s.overlays ?? {}) };
+    box.appendChild(el('div', { class: 'pop-title' }, 'Overlays'));
+    const items: [keyof Overlays, string, string][] = [
+      ['asia', 'Asia high / low', '01:00-07:00 UTC+3, up to 1H'],
+      ['window', 'Trading window', '07:00-14:00 UTC+3 (08:00-15:00 when US summer time is off), up to 1H'],
+      ['crt', 'CRT markers', 'on candle 2: in / eng / out, H = hammer, IH = inverted hammer'],
+      ['swings', 'Swing highs / lows', 'intact, swept (wick, closed back) or broken (body close)'],
+    ];
+    for (const [k, label, hint] of items) {
+      const row = el('label', { class: 'chk ov-row', title: hint }, `<input type="checkbox" ${o[k] ? 'checked' : ''}/> <span>${label}<small>${hint}</small></span>`);
+      (row.firstChild as HTMLInputElement).dataset.ov = k;
+      (row.firstChild as HTMLInputElement).onchange = (e) => {
+        s.overlays = { ...o, [k]: (e.target as HTMLInputElement).checked };
+        o[k] = s.overlays[k];
+        ctx.saveSettings();
+        ctx.redrawOverlays();
+      };
+      box.appendChild(row);
+    }
+  }
   document.addEventListener('mousedown', (e) => {
     if ((e.target as HTMLElement).closest?.('.confirm-layer')) return;
     if (!pop.hidden && !pop.contains(e.target as Node) && !(e.target as HTMLElement).closest?.('[data-pop]')) closePop();
@@ -243,6 +271,13 @@ export function initUi(ctx: Ctx) {
       add(st);
     }
     if (TEXT_TYPES.includes(d.type) || d.type === 'trendline') add(btn(ICONS.text, 'Edit text', () => openEditor(d, false)));
+    if (d.type !== 'long' && d.type !== 'short') {
+      const role = dropdown(ROLES.map(([v, , tag]) => [v, tag || 'Role']), () => d.journal?.role ?? '',
+        (v) => edit((x) => { x.journal = { ...(x.journal ?? {}), role: v as Role }; }), 'small');
+      role.title = 'Journal role (key level, target, wrong-if, range, bias)';
+      role.dataset.role = 'journal-role';
+      add(role);
+    }
     const vis = el('button', { class: 'pbtn wide', title: 'Visibility on timeframes', 'data-pop': '1' }, `${svg(ICONS.eye)}<span>${visSummary(d)}</span>`);
     vis.onclick = () => openPop(vis, (box) => visibilityMenu(box, d));
     add(vis);
@@ -443,14 +478,14 @@ export function initUi(ctx: Ctx) {
 
   const LINE_TEXT: ToolType[] = ['trendline', 'hline', 'hray'];
 
-  type DrawTab = 'inputs' | 'style' | 'text' | 'levels' | 'coords' | 'visibility';
+  type DrawTab = 'inputs' | 'style' | 'text' | 'levels' | 'coords' | 'visibility' | 'journal';
 
   function drawingTabs(t: ToolType): [DrawTab, string][] {
-    if (t === 'long' || t === 'short') return [['inputs', 'Inputs'], ['style', 'Style'], ['visibility', 'Visibility']];
+    if (t === 'long' || t === 'short') return [['inputs', 'Inputs'], ['journal', 'Journal'], ['style', 'Style'], ['visibility', 'Visibility']];
     const tabs: [DrawTab, string][] = [['style', 'Style']];
     if (t === 'fib') tabs.push(['levels', 'Levels']);
     if (TEXT_TYPES.includes(t) || t === 'trendline') tabs.push(['text', 'Text']);
-    tabs.push(['coords', 'Coordinates'], ['visibility', 'Visibility']);
+    tabs.push(['coords', 'Coordinates'], ['journal', 'Journal'], ['visibility', 'Visibility']);
     return tabs;
   }
 
@@ -594,6 +629,34 @@ export function initUi(ctx: Ctx) {
 
     if (tab === 'inputs') buildPositionInputs(f, body, w, timeIn);
 
+    if (tab === 'journal') {
+      const j = (w.journal ??= {});
+      const pos = t === 'long' || t === 'short';
+      const text = (get: () => string, set: (v: string) => void, placeholder = '', width = '260px') => {
+        const i = el('input', { type: 'text', class: 'inp', placeholder, spellcheck: 'false', style: `width:${width}` }) as HTMLInputElement;
+        i.value = get();
+        i.oninput = () => set(i.value.trim());
+        return i;
+      };
+      f.section('Journal');
+      const day = text(() => j.day ?? '', (v) => { j.day = v || undefined; day.classList.toggle('bad', !!v && !/^\d{4}-\d{2}-\d{2}$/.test(v)); },
+        pos ? `auto: ${dayOf(p[0].time)}` : 'YYYY-MM-DD', '150px');
+      f.row('Day', day);
+      if (!pos) f.row('Role', f.select(ROLES.map(([v, label]) => [v, label]), () => j.role ?? '', (v) => { j.role = v as Role; }));
+      if (pos) {
+        f.row('Idea', text(() => j.idea ?? '', (v) => { j.idea = v; }, 'e.g. Idea 1'));
+        f.row('Model', text(() => j.model ?? '', (v) => { j.model = v; }, 'e.g. Model 1, CISD, 1H CRT'));
+        const note = el('textarea', { class: 'inp', rows: '3', placeholder: 'Trigger / notes' }) as HTMLTextAreaElement;
+        note.value = j.note ?? '';
+        note.oninput = () => { j.note = note.value.trim(); };
+        f.row('Notes', note);
+      }
+      const help = el('p', { class: 'muted' });
+      help.textContent = pos
+        ? `Exported to ~/Documents/ChartDesk/journal/${ctx.symbol()}_trades.csv with the result replayed on M1 data. The day's bias comes from a drawing with a "Bias" role on the same day. Times are UTC+3.`
+        : `Exported to ~/Documents/ChartDesk/journal/${ctx.symbol()}_levels.csv. The day is the trading day this marking belongs to (UTC+3); new drawings get the day you are looking at.`;
+      body.appendChild(help);
+    }
     if (tab === 'visibility') {
       const grid = el('div', { class: 'tfgrid big' });
       for (const tf of ALL_TFS) {

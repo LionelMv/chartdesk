@@ -5,8 +5,10 @@ import { api } from './api';
 import { describe, fmtTime, normalize } from './drawings';
 import { fromDisplay, setZones, toDisplay, zoneLabel } from './tz';
 import { BarIndex, DrawingManager } from './manager';
-import { ALL_TFS, DEFAULT_CHART, TF_LABEL, TF_SEC, TOOL_INFO, type Bars, type ChartSettings, type Drawing, type Settings, type SessionMode, type SymbolMeta, type TF, defaultSession } from './types';
+import { ALL_TFS, DEFAULT_CHART, TF_LABEL, TF_SEC, TOOL_INFO, type Bars, type ChartSettings, type Drawing, type Settings, type SessionMode, type SymbolMeta, type TF, DEFAULT_OVERLAYS, defaultSession } from './types';
 import { initUi } from './ui';
+import { OverlayLayer } from './overlays';
+import { JOURNAL_README, dayOf, levelsCsv, tradeInputs, tradesCsv } from './journal';
 import { dropdown, parseDateTime } from './widgets';
 
 const CHUNK = 5000;
@@ -126,6 +128,16 @@ async function reloadKeepingView() {
 const bars = new BarIndex();
 const mgr = new DrawingManager(chart, series, bars, chartEl, () => settings);
 series.attachPrimitive(mgr);
+const overlays = new OverlayLayer(chart, series, bars, () => ({ ...DEFAULT_OVERLAYS, ...(settings.overlays ?? {}) }));
+series.attachPrimitive(overlays);
+/** The trading day being looked at: the day of the right-most visible candle (journal clock). */
+function viewedDay(): string | undefined {
+  const r = chart.timeScale().getVisibleLogicalRange();
+  if (!bars.t.length) return undefined;
+  const i = r ? Math.max(0, Math.min(bars.t.length - 1, Math.round(r.to))) : bars.t.length - 1;
+  return dayOf(bars.t[i]);
+}
+mgr.newJournal = () => ({ day: viewedDay() });
 
 // ---- state ----------------------------------------------------------------------------
 const state = {
@@ -253,6 +265,7 @@ function flushDrawings(): Promise<void> | undefined {
   if (!owner || !drawingsDirty) return;
   drawingsDirty = false;
   return api.writeStore('drawings', drawingsFile(owner), serializeDrawings(owner))
+    .then(() => exportJournal(owner))
     .catch((e) => { drawingsDirty = true; status(`Could not save drawings for ${owner}: ${e}`); });
 }
 mgr.onChange = () => {
@@ -261,6 +274,23 @@ mgr.onChange = () => {
   clearTimeout(drawTimer);
   drawTimer = window.setTimeout(flushDrawings, 400);
 };
+/** Rewrites ~/Documents/ChartDesk/journal/<SYMBOL>_levels.csv and _trades.csv from the drawings. */
+let readmeWritten = false;
+async function exportJournal(symbol: string) {
+  if (symbol !== drawingsOwner) return;
+  const list = mgr.drawings.map((d) => JSON.parse(JSON.stringify(d)) as Drawing);
+  const digits = state.meta?.digits ?? 2;
+  const base = drawingsFile(symbol).replace(/\.json$/, '');
+  try {
+    const outcomes = await api.tradeOutcomes(symbol, tradeInputs(list));
+    await api.writeStore('journal', `${base}_levels.csv`, levelsCsv(list, digits));
+    await api.writeStore('journal', `${base}_trades.csv`, tradesCsv(list, outcomes, digits, symbol));
+    if (!readmeWritten) { readmeWritten = true; await api.writeStore('journal', 'README.txt', JOURNAL_README); }
+  } catch (e) {
+    status(`Could not write the journal export: ${e}`);
+  }
+}
+
 async function readDrawings(symbol: string): Promise<Drawing[]> {
   const file = drawingsFile(symbol);
   const raw = await api.readStore('drawings', file);
@@ -315,6 +345,7 @@ async function openSymbol(name: string) {
   saveSettings();
   renderTfs();
   await loadWindow('latest', null);
+  exportJournal(name);
   const done = `${meta.count.toLocaleString()} bars · ${fmtTime(meta.first).slice(0, 10)} → ${fmtTime(meta.last).slice(0, 10)}`;
   status(warnings.length ? `⚠ ${warnings.splice(0).join(' ')}` : done);
 }
@@ -373,6 +404,7 @@ function aiText(): string {
   if (r && bars.t.length) {
     lines.push(`Visible range: ${fmtTime(bars.fromLogical(Math.max(0, Math.round(r.from))))} → ${fmtTime(bars.fromLogical(Math.min(bars.t.length - 1, Math.round(r.to))))}. Last close: ${bars.c[bars.c.length - 1]?.toFixed(digits)}.`);
   }
+  lines.push('Each drawing may carry a journal "day" (UTC+3) and a "role" (kl, t1-t3, wrong, range_hi/lo, bias_bull/bear). The same data is exported as CSV in ~/Documents/ChartDesk/journal/.');
   lines.push(`Drawings (${mgr.drawings.length}):`);
   mgr.drawings.forEach((d, i) => {
     const { tool, label, ...rest } = describe(d, digits) as Record<string, unknown>;
@@ -409,7 +441,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 // ---- UI (toolbars, properties) ------------------------------------------------------------------------
-const ui = initUi({ mgr, settings: () => settings, saveSettings, conv: () => mgr.conv(), tf: () => state.tf, symbol: () => state.symbol, applyChart });
+const ui = initUi({ mgr, settings: () => settings, saveSettings, conv: () => mgr.conv(), tf: () => state.tf, symbol: () => state.symbol, applyChart, redrawOverlays: () => overlays.redraw() });
 $('chartSettings').onclick = () => ui.openChartSettings();
 
 // ---- start -----------------------------------------------------------------------------------------

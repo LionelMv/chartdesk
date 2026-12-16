@@ -50,7 +50,38 @@ export interface Drawing {
   text: string;
   locked: boolean;
   created: number;
+  /** Journal data: which day this marking belongs to and what it means. */
+  journal?: Journal;
 }
+
+/** What a drawing means in the bias journal. */
+export type Role = '' | 'kl' | 't1' | 't2' | 't3' | 'wrong' | 'range_hi' | 'range_lo' | 'bias_bull' | 'bias_bear';
+/** [role, menu label, short tag drawn on the chart] */
+export const ROLES: [Role, string, string][] = [
+  ['', 'No role', ''],
+  ['kl', 'Key level (KL)', 'KL'],
+  ['t1', 'Target 1', 'T1'],
+  ['t2', 'Target 2', 'T2'],
+  ['t3', 'Target 3', 'T3'],
+  ['wrong', 'Wrong if', 'WRONG IF'],
+  ['range_hi', 'Range high', 'RANGE H'],
+  ['range_lo', 'Range low', 'RANGE L'],
+  ['bias_bull', 'Bias: bullish', 'BIAS ▲'],
+  ['bias_bear', 'Bias: bearish', 'BIAS ▼'],
+];
+
+export interface Journal {
+  /** Trading day (YYYY-MM-DD, journal clock UTC+3). Positions default to their entry day. */
+  day?: string;
+  role?: Role;
+  /** Positions only. */
+  idea?: string;
+  model?: string;
+  note?: string;
+}
+
+export interface Overlays { asia: boolean; window: boolean; crt: boolean; swings: boolean }
+export const DEFAULT_OVERLAYS: Overlays = { asia: false, window: false, crt: false, swings: false };
 
 export interface Template {
   id: string;
@@ -103,6 +134,7 @@ export interface Settings {
   tf?: TF;
   /** How 4H candles are cut, per symbol (default: 'ny18' for gold, 'server' otherwise). */
   sessions?: Record<string, SessionMode>;
+  overlays?: Overlays;
 }
 
 /** 'server': candles follow the broker's server clock (as MT5).

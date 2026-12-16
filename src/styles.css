@@ -283,3 +283,8 @@ input[type=checkbox]:checked::after {
 .dd .dd-label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .dd .dd-caret { flex-shrink: 0; }
 .ddmenu .ddi { white-space: nowrap; }
+
+/* overlays menu */
+.ov-row { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; max-width: 300px; cursor: pointer; }
+.ov-row input { margin-top: 2px; }
+.ov-row small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; line-height: 1.3; }

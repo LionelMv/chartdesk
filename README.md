@@ -57,6 +57,18 @@ Right-click a tool (or click its star) to add it to the floating favorites bar.
 - A new drawing reuses the last style you applied to that tool. Its timeframes carry over only if they include the timeframe you are on; otherwise it shows on the current timeframe only.
 - On a higher timeframe, a point drawn inside a candle sits on that candle.
 
+## Journal and overlays
+
+- **Role and day:** every drawing can carry a journal role (key level, T1–T3, wrong-if, range high/low,
+  bias bullish/bearish), set from the drawing toolbar, and a trading day (UTC+3), set in its Journal tab.
+  New drawings get the day you are looking at. Long/short positions also take an idea, model and notes.
+- **Exports:** every change rewrites `~/Documents/ChartDesk/journal/<SYMBOL>_levels.csv` (one row per drawing)
+  and `<SYMBOL>_trades.csv` (one row per long/short, with the result replayed on M1 data: target or stop first).
+  `README.txt` in that folder describes the columns.
+- **Overlays** (top bar): Asia high/low (01:00–07:00 UTC+3), the trading window (07:00–14:00 UTC+3, 08:00–15:00
+  when US summer time is off), CRT markers on candle 2 (in / eng / out, H = hammer, IH = inverted hammer) and
+  swing highs/lows (intact, swept = wick and close back, broken = body close).
+
 ## 4H candles and the gold session
 
 Gold trades from 18:00 to 17:00 New York time. For gold symbols (names starting with `XAU`) the app cuts

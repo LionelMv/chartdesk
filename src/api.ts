@@ -2,6 +2,7 @@
 // browser (for development and automated tests) it falls back to sample JSON files
 // in public/dev and localStorage.
 import type { Bars, SymbolMeta, TF } from './types';
+import type { Outcome } from './journal';
 
 const inTauri = '__TAURI_INTERNALS__' in window;
 
@@ -69,6 +70,12 @@ export const api = {
       return sliceBars(b, Math.max(0, n - count), n);
     }
     return invoke('get_bars', { symbol, tf, mode, t, count, session });
+  },
+
+  /** Replays long/short positions on the symbol's M1 data (desktop app only). */
+  async tradeOutcomes(symbol: string, trades: { id: string; long: boolean; t0: number; t1: number; entry: number; stop: number; target: number }[]): Promise<Outcome[]> {
+    if (!inTauri || !trades.length) return [];
+    return invoke('trade_outcomes', { symbol, trades });
   },
 
   async readStore(folder: string, name: string): Promise<string | null> {

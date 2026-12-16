@@ -1,5 +1,5 @@
 import type { Drawing, FibLevel, Pt, Style, ToolType } from './types';
-import { ALL_TFS } from './types';
+import { ALL_TFS, ROLES } from './types';
 
 // ---- defaults -----------------------------------------------------------------
 
@@ -103,7 +103,7 @@ export function money(x: number): string {
   return `$${x.toFixed(2)}`;
 }
 
-function positionPrices(d: Drawing) {
+export function positionPrices(d: Drawing) {
   return { entry: d.points[0].price, target: d.points[1].price, stop: d.points[2].price, t0: d.points[0].time, t1: d.points[1].time };
 }
 
@@ -330,6 +330,39 @@ function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number
   ctx.fillText(text, lx + 6, y + 0.5);
 }
 
+/** Small pill with the drawing's journal role (KL, T1, WRONG IF ...) at its right end. */
+function drawRoleTag(ctx: CanvasRenderingContext2D, d: Drawing, c: Conv) {
+  const role = d.journal?.role;
+  if (!role || d.type === 'long' || d.type === 'short') return;
+  const tag = ROLES.find((r) => r[0] === role)?.[2];
+  if (!tag) return;
+  const p = d.points;
+  let at: XY | null = null;
+  let align: CanvasTextAlign = 'right';
+  switch (d.type) {
+    case 'rect': case 'fib': {
+      const a = xy(c, p[0]), b = xy(c, p[1]);
+      if (a && b) at = { x: Math.max(a.x, b.x) - 2, y: Math.min(a.y, b.y) + 12 };
+      if (d.type === 'rect' && d.style.extendRight && at) at.x = c.w - 4;
+      break;
+    }
+    case 'hline': { const y = c.y(p[0].price); if (y != null) at = { x: c.w - 4, y: y - 12 }; break; }
+    case 'hray': { const a = xy(c, p[0]); if (a) at = { x: c.w - 4, y: a.y - 12 }; break; }
+    case 'vline': { const x = c.x(p[0].time); if (x != null) { at = { x: x + 4, y: 14 }; align = 'left'; } break; }
+    case 'trendline': {
+      const a = xy(c, p[0]), b = xy(c, p[1]);
+      if (a && b) { const r = a.x > b.x ? a : b; at = { x: r.x + 6, y: r.y }; align = 'left'; }
+      break;
+    }
+    case 'text': { const a = xy(c, p[0]); if (a) { at = { x: a.x, y: a.y - 12 }; align = 'left'; } break; }
+  }
+  if (!at) return;
+  ctx.save();
+  ctx.globalAlpha = 0.92;
+  label(ctx, tag, at.x, at.y, d.type === 'text' ? d.style.textColor : d.style.color, '#fff', align);
+  ctx.restore();
+}
+
 export function fmt(p: number, digits: number): string {
   return p.toFixed(digits);
 }
@@ -400,6 +433,7 @@ export function render(ctx: CanvasRenderingContext2D, d: Drawing, c: Conv, selec
     }
   }
   ctx.restore();
+  drawRoleTag(ctx, d, c);
 
   if (selected || hovered) {
     ctx.save();
@@ -543,6 +577,11 @@ export function describe(d: Drawing, digits: number): Record<string, unknown> {
   const p = d.points;
   const base: Record<string, unknown> = { tool: d.type };
   if (d.text) base.label = d.text;
+  if (d.journal?.day) base.day = d.journal.day;
+  if (d.journal?.role) base.role = d.journal.role;
+  if (d.journal?.idea) base.idea = d.journal.idea;
+  if (d.journal?.model) base.model = d.journal.model;
+  if (d.journal?.note) base.note = d.journal.note;
   switch (d.type) {
     case 'trendline':
       return { ...base, from: pt(p[0]), to: pt(p[1]), extendLeft: d.style.extendLeft, extendRight: d.style.extendRight };
