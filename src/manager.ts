@@ -3,6 +3,7 @@ import type {
   PrimitiveHoveredItem, SeriesAttachedParameter, Time,
 } from 'lightweight-charts';
 import type { Drawing, Journal, Pt, Settings, TF, Tool, ToolType } from './types';
+import { merge3 } from './merge';
 import {
   anchorFor, applyHandle, clicksFor, clone, type Conv, factoryStyle, fmt, fmtTime, handleCursor, hitTest, type Hit, makeDrawing, newId, render,
 } from './drawings';
@@ -482,12 +483,21 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
 
   /** True while a drawing is being created or dragged (outside changes wait). */
   get busy(): boolean {
-    return this.creating != null || this.drag != null;
+    return this.creating != null || this.drag != null || this.editingText;
   }
+  /** Set by the UI while a label editor is open. */
+  editingText = false;
 
-  /** Puts drawings changed from outside on screen; undoable, keeps the selection. */
+  /** Puts drawings changed from outside on screen, keeping the selection. The change is carried
+   *  into every undo/redo step, so undoing your own edit neither removes an agent's proposal nor
+   *  brings back a drawing removed outside. */
   replaceFromOutside(list: Drawing[]) {
-    this.pushUndo(JSON.stringify(this.drawings));
+    const prev = JSON.stringify({ drawings: this.drawings });
+    const rebase = (snap: string) => {
+      try { return JSON.stringify(merge3(prev, JSON.parse(snap) as Drawing[], list)); } catch { return snap; }
+    };
+    this.undoStack = this.undoStack.map(rebase);
+    this.redoStack = this.redoStack.map(rebase);
     this.drawings = list;
     if (this.selectedId && !list.some((d) => d.id === this.selectedId)) this.selectedId = null;
     this.requestUpdate();

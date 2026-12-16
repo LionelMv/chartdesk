@@ -30,6 +30,7 @@ export function mergeFiles(base: string | null, seen: string | null, local: stri
   if (theirs == null || theirs === seen || theirs === local) return local;
   let doc: Doc, other: Doc;
   try { doc = JSON.parse(local); other = JSON.parse(theirs); } catch { return local; }
+  if (!Array.isArray(other?.drawings)) return local; // not a drawings file (e.g. a bad git merge)
   doc.drawings = merge3(base, doc.drawings ?? [], other.drawings ?? []);
   return JSON.stringify(doc, null, 2);
 }

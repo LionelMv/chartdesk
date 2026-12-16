@@ -827,6 +827,7 @@ export function initUi(ctx: Ctx) {
       y = c.y(d.points[0].price);
     }
     editing = { d, isNew };
+    mgr.editingText = true;
     editor.hidden = false;
     editor.value = d.text;
     editor.style.left = `${Math.max(0, x ?? 40)}px`;
@@ -838,8 +839,11 @@ export function initUi(ctx: Ctx) {
   }
   function closeEditor(commit: boolean) {
     if (!editing) return;
-    const { d, isNew } = editing;
+    const { isNew } = editing;
+    // Look the drawing up again: an outside change may have replaced the objects meanwhile.
+    const d = mgr.drawings.find((x) => x.id === editing!.d.id) ?? editing.d;
     editing = null;
+    mgr.editingText = false;
     editor.hidden = true;
     const v = editor.value.replace(/\s+$/, '');
     if (commit && v !== d.text) {

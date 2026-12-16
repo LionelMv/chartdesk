@@ -294,7 +294,7 @@ async function saveOnce(owner: string, file: string, raw: string) {
       // Someone else changed the file meanwhile and the backend merged it in. Show it now, unless
       // the user is editing: then treat it as not seen yet (base = what we sent), so the next save
       // merges it again, or the watcher shows it once the edit is done.
-      if (drawingsDirty || mgr.busy) seen.set(file, raw);
+      if (drawingsDirty || mgr.busy || savingNow > 1) seen.set(file, raw);
       else { mgr.replaceFromOutside(parseDrawings(written, file, false)); markBase(owner); announceAi(raw, written); }
     }
     if (owner === drawingsOwner) await exportJournal(owner);
@@ -412,7 +412,7 @@ function parseDrawings(raw: string, file: string, report: boolean): Drawing[] {
 let openSeq = 0;
 async function openSymbol(name: string) {
   const seq = ++openSeq;
-  await flushDrawings();
+  do await flushDrawings(); while (drawingsDirty && drawingsOwner);
   // Nothing is saved until the new symbol's drawings are in place, so one symbol's drawings
   // can never be written to another symbol's file.
   drawingsOwner = null;

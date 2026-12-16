@@ -70,8 +70,8 @@ pub fn merge3(base: Option<&str>, local: &str, theirs: &str) -> Result<String, S
     let local_list = drawings(&out);
     let base_list = base.and_then(|b| serde_json::from_str::<Value>(b).ok()).map(|v| drawings(&v)).unwrap_or_default();
     let theirs_list = match serde_json::from_str::<Value>(theirs) {
-        Ok(v) => drawings(&v),
-        Err(_) => return Ok(local.to_string()), // broken file on disk: ours replaces it
+        Ok(v) if v["drawings"].is_array() => drawings(&v),
+        _ => return Ok(local.to_string()), // broken or not a drawings file: ours replaces it
     };
     let (b, t, l) = (by_id(&base_list), by_id(&theirs_list), by_id(&local_list));
     let mut merged = Vec::new();
@@ -148,6 +148,12 @@ mod tests {
         let m = merge3(Some(&base), &local, &theirs).unwrap();
         let want: Vec<(String, i64)> = [("a", 2), ("c", 5), ("x", 1), ("ai", 1)].iter().map(|(i, v)| (i.to_string(), *v)).collect();
         assert_eq!(ids(&m), want);
+    }
+
+    #[test]
+    fn not_a_drawings_file_deletes_nothing() {
+        let base = doc(&[("a", 1)]);
+        assert_eq!(ids(&merge3(Some(&base), &base, "{}").unwrap()), vec![("a".into(), 1)]);
     }
 
     #[test]
