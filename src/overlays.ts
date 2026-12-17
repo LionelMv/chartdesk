@@ -89,7 +89,9 @@ export class OverlayLayer implements ISeriesPrimitive<Time> {
 
   private compute() {
     const b = this.bars;
-    const key = `${b.t.length}|${b.t[0]}|${b.t[b.t.length - 1]}|${b.tfSec}`;
+    // The last candle's prices are part of the key: in bar replay it is still forming.
+    const n = b.t.length;
+    const key = `${n}|${b.t[0]}|${b.t[n - 1]}|${b.tfSec}|${b.h[n - 1]}|${b.l[n - 1]}|${b.c[n - 1]}`;
     if (key === this.cacheKey) return;
     this.cacheKey = key;
     this.crts = b.t.map((_, i) => crtAt(b, i));

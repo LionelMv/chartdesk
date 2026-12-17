@@ -414,7 +414,7 @@ export function render(ctx: CanvasRenderingContext2D, d: Drawing, c: Conv, selec
       break;
     case 'long':
     case 'short':
-      renderPosition(ctx, d, c, selected || hovered);
+      renderPosition(ctx, d, c, selected);
       break;
     case 'text': {
       const b = textBox(d, c);
@@ -442,7 +442,7 @@ export function render(ctx: CanvasRenderingContext2D, d: Drawing, c: Conv, selec
       if (!h) continue;
       ctx.beginPath();
       ctx.arc(h.x, h.y, selected ? 3.5 : 3, 0, Math.PI * 2);
-      ctx.fillStyle = '#131722';
+      ctx.fillStyle = c.bg;
       ctx.fill();
       ctx.lineWidth = 1.25;
       ctx.strokeStyle = d.locked ? '#787b86' : '#2962ff';
@@ -557,10 +557,10 @@ function renderPosition(ctx: CanvasRenderingContext2D, d: Drawing, c: Conv, show
   const ts = levelStats(d, q.target, dig), ss = levelStats(d, q.stop, dig);
   const mid = l + w / 2;
   const off = (y: number, other: number) => (y < other ? y - 14 : y + 14);
-  if (showLabels || w > 160) {
-    label(ctx, `Target: ${fmt(q.target, dig)} · ${ts.points} pts`, mid, off(yt, ye), s.profitColor);
-    label(ctx, `Stop: ${fmt(q.stop, dig)} · ${ss.points} pts`, mid, off(ys, ye), s.lossColor);
-  }
+  // Labels only while the position is selected, so the chart stays clean.
+  if (!showLabels) return;
+  label(ctx, `Target: ${fmt(q.target, dig)} · ${ts.points} pts`, mid, off(yt, ye), s.profitColor);
+  label(ctx, `Stop: ${fmt(q.stop, dig)} · ${ss.points} pts`, mid, off(ys, ye), s.lossColor);
   label(ctx, `${d.type === 'long' ? 'Long' : 'Short'} ${fmt(q.entry, dig)} · R:R ${rr}`, mid, ye, '#2a2e39', '#d1d4dc');
 }
 

@@ -128,6 +128,46 @@ async fn get_bars(
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize)]
+struct ReplayOut {
+    /// Replay time: everything up to here is shown (server time).
+    cut: i64,
+    /// True when the cut is at the end of the data.
+    end: bool,
+    bars: BarsOut,
+}
+
+/// Bar replay: moves the cut (`action`: start | next | prev | none) and returns the `count` bars
+/// of `tf` that exist at the new cut, the last one possibly still forming.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn replay_bars(
+    state: tauri::State<'_, Arc<AppState>>,
+    symbol: String,
+    tf: String,
+    session: Option<String>,
+    cut: i64,
+    action: String,
+    step_tf: Option<String>,
+    count: usize,
+) -> Result<ReplayOut, String> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let sess = data::Session::parse(session.as_deref());
+        let s = st.series(&symbol)?;
+        let f = st.frame_session(&symbol, &tf, &sess)?;
+        let step = match step_tf.as_deref() {
+            Some(x) if x != tf => st.frame_session(&symbol, x, &sess)?,
+            _ => f.clone(),
+        };
+        let cut = data::replay_move(&s.bars, s.base_sec, &f, &step, cut, &action);
+        let end = s.bars.last().map(|b| cut >= b.t + s.base_sec).unwrap_or(true);
+        Ok(ReplayOut { cut, end, bars: data::replay_window(&s.bars, s.base_sec, &f, cut, count.min(200_000)) })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Only plain file names are allowed, so the frontend can't write outside the store.
 fn safe_name(name: &str) -> Result<String, String> {
     let ok = !name.is_empty()
@@ -199,6 +239,7 @@ pub fn run() {
             list_symbols,
             open_symbol,
             get_bars,
+            replay_bars,
             read_store,
             write_store,
             trade_outcomes,

@@ -560,12 +560,124 @@ pub fn window(bars: &[Bar], mode: &str, t: Option<i64>, count: usize) -> BarsOut
     }
 }
 
+// ---- bar replay -----------------------------------------------------------------------------
+
+/// Close time of `frame[i]`: the end of its last base bar (so weekends and data gaps are skipped).
+pub fn bar_end(base: &[Bar], base_sec: i64, frame: &[Bar], i: usize) -> i64 {
+    let next = frame.get(i + 1).map(|b| b.t).unwrap_or(i64::MAX);
+    let j = base.partition_point(|b| b.t < next);
+    match j.checked_sub(1).and_then(|j| base.get(j)) {
+        Some(b) => b.t + base_sec,
+        None => frame[i].t + base_sec,
+    }
+}
+
+/// Moves the replay cut. `action`: start (`cut` is a bar time on `frame`: show up to the end of
+/// that bar), next / prev (one bar of `step`, a frame of the same symbol), anything else keeps it.
+pub fn replay_move(base: &[Bar], base_sec: i64, frame: &[Bar], step: &[Bar], cut: i64, action: &str) -> i64 {
+    let last = base.last().map(|b| b.t + base_sec).unwrap_or(cut);
+    let new = match action {
+        "start" => match frame.partition_point(|b| b.t <= cut).checked_sub(1) {
+            Some(i) => bar_end(base, base_sec, frame, i),
+            None if !frame.is_empty() => bar_end(base, base_sec, frame, 0),
+            None => cut,
+        },
+        "next" | "prev" => {
+            // The step bar the cut is in (the last one that opened before it).
+            match step.partition_point(|b| b.t < cut).checked_sub(1) {
+                None if action == "next" && !step.is_empty() => bar_end(base, base_sec, step, 0),
+                None => cut,
+                Some(k) if action == "next" => {
+                    let e = bar_end(base, base_sec, step, k);
+                    if cut < e { e } else if k + 1 < step.len() { bar_end(base, base_sec, step, k + 1) } else { cut }
+                }
+                Some(k) => if k >= 1 { bar_end(base, base_sec, step, k - 1) } else { cut },
+            }
+        }
+        _ => cut,
+    };
+    new.min(last)
+}
+
+/// The `count` bars of `frame` that exist at time `cut`. The last one is rebuilt from the base
+/// bars that closed by then, so a higher timeframe shows its candle forming.
+pub fn replay_window(base: &[Bar], base_sec: i64, frame: &[Bar], cut: i64, count: usize) -> BarsOut {
+    let k = frame.partition_point(|b| b.t < cut);
+    let lo = k.saturating_sub(count);
+    let mut out: Vec<Bar> = frame[lo..k].to_vec();
+    if k > 0 && bar_end(base, base_sec, frame, k - 1) > cut {
+        let start = frame[k - 1].t;
+        let a = base.partition_point(|b| b.t < start);
+        let z = base.partition_point(|b| b.t + base_sec <= cut);
+        out.pop();
+        if a < z {
+            let mut p = Bar { t: start, ..base[a] };
+            for b in &base[a + 1..z] {
+                p.h = p.h.max(b.h);
+                p.l = p.l.min(b.l);
+                p.c = b.c;
+                p.v += b.v;
+            }
+            out.push(p);
+        }
+    }
+    BarsOut {
+        t: out.iter().map(|b| b.t).collect(),
+        o: out.iter().map(|b| b.o).collect(),
+        h: out.iter().map(|b| b.h).collect(),
+        l: out.iter().map(|b| b.l).collect(),
+        c: out.iter().map(|b| b.c).collect(),
+        v: out.iter().map(|b| b.v).collect(),
+        at_start: lo == 0,
+        at_end: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn b(t: i64, o: f64, h: f64, l: f64, c: f64) -> Bar {
         Bar { t, o, h, l, c, v: 1.0 }
+    }
+
+    #[test]
+    fn replay_partial_candles() {
+        // M1 bars 10:00..10:59 and 11:00..11:59, then a gap to 13:00..13:59 (no 12:00 data).
+        let base: Vec<Bar> = (0..60)
+            .map(|m| 10 * 3600 + m * 60)
+            .chain((0..60).map(|m| 11 * 3600 + m * 60))
+            .chain((0..60).map(|m| 13 * 3600 + m * 60))
+            .map(|t| b(t, t as f64, t as f64 + 5.0, t as f64 - 5.0, t as f64 + 1.0))
+            .collect();
+        let h1 = resample(&base, "H1");
+        let m15 = resample(&base, "M15");
+        // Start on the 11:00 H1 bar: shows up to 12:00.
+        let cut = replay_move(&base, 60, &h1, &h1, 11 * 3600 + 120, "start");
+        assert_eq!(cut, 12 * 3600);
+        let w = replay_window(&base, 60, &h1, cut, 100);
+        assert_eq!(w.t, vec![10 * 3600, 11 * 3600]);
+        // Stepping 15 minutes skips the missing 12:00 hour: the first 13:00 quarter.
+        let cut = replay_move(&base, 60, &h1, &m15, cut, "next");
+        assert_eq!(cut, 13 * 3600 + 900);
+        let w = replay_window(&base, 60, &h1, cut, 100);
+        assert_eq!(w.t.len(), 3);
+        // The forming 13:00 H1 candle only holds 13:00..13:14.
+        let last_m1 = (13 * 3600 + 14 * 60) as f64;
+        assert_eq!(w.c[2], last_m1 + 1.0);
+        assert_eq!(w.h[2], last_m1 + 5.0);
+        assert_eq!(w.o[2], (13 * 3600) as f64);
+        // Back one quarter, then forward on H1: completes the 13:00 candle.
+        assert_eq!(replay_move(&base, 60, &h1, &m15, cut, "prev"), 12 * 3600);
+        let end = replay_move(&base, 60, &h1, &h1, cut, "next");
+        assert_eq!(end, 14 * 3600);
+        assert_eq!(replay_window(&base, 60, &h1, end, 100).c[2], (13 * 3600 + 59 * 60) as f64 + 1.0);
+        // At the end of the data it stays put.
+        assert_eq!(replay_move(&base, 60, &h1, &h1, end, "next"), end);
+        // Count limits from the left.
+        let w = replay_window(&base, 60, &m15, end, 2);
+        assert_eq!(w.t, vec![13 * 3600 + 1800, 13 * 3600 + 2700]);
+        assert!(!w.at_start && w.at_end);
     }
 
     #[test]

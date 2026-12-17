@@ -25,6 +25,40 @@ function sliceBars(b: Bars, lo: number, hi: number): Bars {
     c: b.c.slice(lo, hi), v: b.v.slice(lo, hi), at_start: lo === 0, at_end: hi === b.t.length,
   };
 }
+export interface ReplayOut { cut: number; end: boolean; bars: Bars }
+const lowerBound = (t: number[], x: number) => { let lo = 0, hi = t.length; while (lo < hi) { const m = (lo + hi) >> 1; if (t[m] < x) lo = m + 1; else hi = m; } return lo; };
+/** Same rules as data.rs (replay_move / replay_window), for the browser build. */
+function devReplay(base: Bars, bs: number, frame: Bars, step: Bars, cut: number, action: string, count: number): ReplayOut {
+  const end = (f: Bars, i: number) => {
+    const next = i + 1 < f.t.length ? f.t[i + 1] : Infinity;
+    const j = lowerBound(base.t, next) - 1;
+    return j >= 0 ? base.t[j] + bs : f.t[i] + bs;
+  };
+  const last = base.t[base.t.length - 1] + bs;
+  if (action === 'start') {
+    const i = lowerBound(frame.t, cut + 1) - 1;
+    cut = end(frame, Math.max(0, i));
+  } else if (action === 'next' || action === 'prev') {
+    const k = lowerBound(step.t, cut) - 1;
+    if (action === 'next') {
+      if (k < 0) cut = end(step, 0);
+      else { const e = end(step, k); cut = cut < e ? e : k + 1 < step.t.length ? end(step, k + 1) : cut; }
+    } else if (k >= 1) cut = end(step, k - 1);
+  }
+  cut = Math.min(cut, last);
+  const k = lowerBound(frame.t, cut), lo = Math.max(0, k - count);
+  const b = sliceBars(frame, lo, k);
+  if (k > 0 && end(frame, k - 1) > cut) {
+    const a = lowerBound(base.t, frame.t[k - 1]), z = lowerBound(base.t, cut - bs + 1);
+    for (const key of ['t', 'o', 'h', 'l', 'c', 'v'] as const) b[key].pop();
+    if (a < z) {
+      b.t.push(frame.t[k - 1]); b.o.push(base.o[a]); b.c.push(base.c[z - 1]);
+      b.h.push(Math.max(...base.h.slice(a, z))); b.l.push(Math.min(...base.l.slice(a, z))); b.v.push(0);
+    }
+  }
+  b.at_end = true;
+  return { cut, end: cut >= last, bars: b };
+}
 const DEV_TFS: TF[] = ['M15', 'H1', 'H4', 'D1'];
 
 // ---- API ---------------------------------------------------------------------
@@ -71,6 +105,18 @@ export const api = {
       return sliceBars(b, Math.max(0, n - count), n);
     }
     return invoke('get_bars', { symbol, tf, mode, t, count, session });
+  },
+
+  /** Bar replay: moves the cut (start | next | prev | none) and returns the bars that exist then. */
+  async replay(symbol: string, tf: TF, session: string, cut: number, action: 'start' | 'next' | 'prev' | 'none', stepTf: TF, count: number): Promise<ReplayOut> {
+    if (!inTauri) {
+      // Browser build: the finest sample frame (M15) stands in for M1.
+      const base = (await devFrame(symbol, 'M15')).bars, bs = 900;
+      const frame = (await devFrame(symbol, tf, session)).bars;
+      const step = (await devFrame(symbol, stepTf, session)).bars;
+      return devReplay(base, bs, frame, step, cut, action, count);
+    }
+    return invoke('replay_bars', { symbol, tf, session, cut, action, stepTf, count });
   },
 
   /** Replays long/short positions on the symbol's M1 data (desktop app only). */

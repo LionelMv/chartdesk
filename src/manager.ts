@@ -4,6 +4,7 @@ import type {
 } from 'lightweight-charts';
 import type { Drawing, Journal, Pt, Settings, TF, Tool, ToolType } from './types';
 import { merge3 } from './merge';
+import { ALL_TFS } from './types';
 import {
   anchorFor, applyHandle, clicksFor, clone, type Conv, factoryStyle, fmt, fmtTime, handleCursor, hitTest, type Hit, makeDrawing, newId, render,
 } from './drawings';
@@ -340,7 +341,12 @@ export class DrawingManager implements ISeriesPrimitive<Time> {
     // (apply a template to make it show on more).
     const def = this.settings().defaults[type];
     const style = def?.style ?? factoryStyle(type);
-    const visible = def && def.visible.includes(this.tf) ? [...def.visible] : [this.tf];
+    // Long/short positions show on the timeframe they were drawn on and every lower one,
+    // so higher timeframes stay clean.
+    const visible =
+      type === 'long' || type === 'short'
+        ? ALL_TFS.slice(0, ALL_TFS.indexOf(this.tf) + 1)
+        : def && def.visible.includes(this.tf) ? [...def.visible] : [this.tf];
     if (clicksFor(type) === 2) {
       const d = makeDrawing(type, [pt, { ...pt }], style, visible);
       if (type !== 'long' && type !== 'short') d.journal = this.newJournal();

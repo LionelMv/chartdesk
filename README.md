@@ -63,6 +63,7 @@ Right-click a tool (or click its star) to add it to the floating favorites bar.
 - Each drawing has a list of timeframes it shows on (eye button on the drawing toolbar).
 - The save button on the drawing toolbar saves the style, text, text position and timeframes as a named template; click a template to apply it.
 - A new drawing reuses the last style you applied to that tool. Its timeframes carry over only if they include the timeframe you are on; otherwise it shows on the current timeframe only.
+- A long/short position shows on the timeframe it was drawn on and every lower one, never higher. Its Long, Target and Stop labels appear only while it is selected.
 - On a higher timeframe, a point drawn inside a candle sits on that candle.
 
 ## Journal and overlays
@@ -73,9 +74,19 @@ Right-click a tool (or click its star) to add it to the floating favorites bar.
 - **Exports:** every change rewrites `~/Documents/ChartDesk/journal/<SYMBOL>_levels.csv` (one row per drawing)
   and `<SYMBOL>_trades.csv` (one row per long/short, with the result replayed on M1 data: target or stop first).
   `README.txt` in that folder describes the columns.
-- **Overlays** (top bar): Asia high/low (from the session open: 01:00–08:45 UTC+3, 02:00–09:45 when US summer time is off), the trading window (07:00–14:00 UTC+3, 08:00–15:00
+- **Overlays** (top bar): Asia high/low (from the session open through the 08:45 15m candle: 01:00–09:00 UTC+3, 02:00–10:00 when US summer time is off), the trading window (07:00–14:00 UTC+3, 08:00–15:00
   when US summer time is off), CRT markers on candle 2 (in / eng / out, H = hammer, IH = inverted hammer) and
   swing highs/lows (intact, swept = wick and close back, broken = body close).
+
+## Bar replay
+
+- **Replay** (top bar), then click a candle: everything after it is hidden. Typing a date in **Go to** during replay restarts it there.
+- Step forward / back with the buttons or **Shift+→ / Shift+←**; play runs one step every 0.1–3 s.
+- **Step** sets how far one step moves: one candle of the chart's timeframe, or a fixed one (e.g. 15m while watching 4H).
+- Switching timeframe keeps the replay time. A higher-timeframe candle is rebuilt from M1, so it forms as you step (a 4H candle at 10:15 holds only 09:00–10:14).
+- Overlays (Asia high/low, CRT, swings) only see the revealed candles. Drawings work as usual and are saved.
+- The ✕ leaves replay and shows all the data around the replay time.
+- `view.json` (and the MCP `status` tool) carries the replay time, so an agent knows not to reveal later prices.
 
 ## 4H candles and the gold session
 
@@ -122,7 +133,7 @@ Needs only Rust (no Tauri libraries). Other MCP clients: command `~/.local/bin/c
 
 ## Roadmap
 
-- Phase 2: bar replay for backtesting, multi-chart layout.
+- Phase 2: multi-chart layout (bar replay is done).
 - Later: live feed (OANDA practice API or broker), automated backtests.
 
 ## Licence (needs a decision)

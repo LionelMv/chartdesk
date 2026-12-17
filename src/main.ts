@@ -10,6 +10,7 @@ import { initUi } from './ui';
 import { OverlayLayer } from './overlays';
 import { JOURNAL_README, dayOf, levelsCsv, stamp, tradeInputs, tradesCsv } from './journal';
 import { dropdown, parseDateTime } from './widgets';
+import { Replay } from './replay';
 
 const CHUNK = 5000;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -159,7 +160,10 @@ function toData(b: Bars): CandlestickData[] {
   return b.t.map((t, i) => ({ time: toDisplay(t) as UTCTimestamp, open: b.o[i], high: b.h[i], low: b.l[i], close: b.c[i] }));
 }
 
+/** Bumped whenever the loaded bars are replaced, so a load that started earlier can tell. */
+let barsGen = 0;
 function setBars(b: Bars) {
+  barsGen++;
   bars.t = b.t; bars.o = b.o; bars.h = b.h; bars.l = b.l; bars.c = b.c;
   bars.tfSec = TF_SEC[state.tf];
   state.atStart = b.at_start;
@@ -168,6 +172,16 @@ function setBars(b: Bars) {
 }
 
 async function loadWindow(mode: 'latest' | 'around', t: number | null, barsVisible = 120) {
+  if (replay.active && replay.cut) {
+    state.busy = true;
+    try {
+      loadedSession = sessionKey();
+      await replay.reload(mode === 'around' ? t : null, barsVisible);
+    } finally {
+      state.busy = false;
+    }
+    return;
+  }
   state.busy = true;
   try {
     loadedSession = sessionKey();
@@ -187,11 +201,15 @@ async function loadWindow(mode: 'latest' | 'around', t: number | null, barsVisib
 async function loadMore(dir: 'older' | 'newer') {
   if (state.busy || !bars.t.length) return;
   state.busy = true;
+  const gen = barsGen;
   try {
     const ts = chart.timeScale();
-    const range = ts.getVisibleLogicalRange();
     if (dir === 'older') {
       const b = await api.bars(state.symbol, state.tf, 'before', bars.t[0], CHUNK, loadedSession);
+      // The bars were replaced meanwhile (timeframe change, replay, Go to): this chunk no longer fits.
+      if (gen !== barsGen) return;
+      // Read the view now, not before the request: it may have moved while waiting.
+      const range = ts.getVisibleLogicalRange();
       const added = b.t.length;
       const merged: Bars = {
         t: b.t.concat(bars.t), o: b.o.concat(bars.o), h: b.h.concat(bars.h), l: b.l.concat(bars.l), c: b.c.concat(bars.c),
@@ -201,6 +219,8 @@ async function loadMore(dir: 'older' | 'newer') {
       if (range) ts.setVisibleLogicalRange({ from: (range.from + added) as Logical, to: (range.to + added) as Logical });
     } else {
       const b = await api.bars(state.symbol, state.tf, 'after', bars.t[bars.t.length - 1], CHUNK, loadedSession);
+      if (gen !== barsGen) return;
+      const range = ts.getVisibleLogicalRange();
       const merged: Bars = {
         t: bars.t.concat(b.t), o: bars.o.concat(b.o), h: bars.h.concat(b.h), l: bars.l.concat(b.l), c: bars.c.concat(b.c),
         v: [], at_start: state.atStart, at_end: b.at_end,
@@ -214,8 +234,15 @@ async function loadMore(dir: 'older' | 'newer') {
   mgr.redraw();
 }
 
+/** The chart applies a new visible range on its next frame and reports the old one until then,
+ *  so loading more bars waits until a bar swap has settled. */
+let settling = 0;
+function settle() {
+  settling++;
+  requestAnimationFrame(() => requestAnimationFrame(() => { settling--; }));
+}
 chart.timeScale().subscribeVisibleLogicalRangeChange((r) => {
-  if (!r || state.busy) return;
+  if (!r || state.busy || settling) return;
   if (r.from < 300 && !state.atStart) loadMore('older');
   else if (r.to > bars.t.length - 300 && !state.atEnd) loadMore('newer');
 });
@@ -343,6 +370,8 @@ function writeView() {
       symbol: state.symbol, timeframe: state.tf, from_server: t0, to_server: t1,
       from_utc3: stamp(t0), to_utc3: stamp(t1), viewed_day: dayOf(t1), last_close: bars.c[n - 1],
       selected: mgr.selected ? describe(mgr.selected, state.meta?.digits ?? 2) : null,
+      // In bar replay the user only sees candles up to this time: don't reveal what comes after.
+      replay: replay.active && replay.cut ? { until_server: replay.cut, until_utc3: stamp(replay.cut) } : null,
       updated: new Date().toISOString(),
     }, null, 2)).catch(() => {});
   }, 1000);
@@ -435,6 +464,7 @@ async function openSymbol(name: string) {
   // Nothing is saved until the new symbol's drawings are in place, so one symbol's drawings
   // can never be written to another symbol's file.
   drawingsOwner = null;
+  replay.cancel();
   status(`Loading ${name}… (the first load reads the CSV and can take a few seconds)`);
   const [meta, list] = await Promise.all([api.openSymbol(name), readDrawings(name)]);
   if (seq !== openSeq) return; // a newer symbol was picked meanwhile
@@ -452,6 +482,7 @@ async function openSymbol(name: string) {
   settings.symbol = name;
   saveSettings();
   renderTfs();
+  replay.setTimeframes(meta.timeframes);
   await loadWindow('latest', null);
   exportJournal(name);
   const done = `${meta.count.toLocaleString()} bars · ${fmtTime(meta.first).slice(0, 10)} → ${fmtTime(meta.last).slice(0, 10)}`;
@@ -494,7 +525,9 @@ const gotoInput = $<HTMLInputElement>('goto');
 function gotoDate() {
   const t = parseDateTime(gotoInput.value);
   gotoInput.classList.toggle('bad', t == null);
-  if (t != null) loadWindow('around', fromDisplay(t));
+  if (t == null) return;
+  if (replay.active) replay.start(fromDisplay(t));
+  else loadWindow('around', fromDisplay(t));
 }
 $('gotoBtn').onclick = gotoDate;
 gotoInput.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') gotoDate(); });
@@ -540,12 +573,27 @@ $('copyAi').onclick = async () => {
   status(`Copied ${mgr.drawings.length} drawings for AI`);
 };
 
+// ---- bar replay ------------------------------------------------------------------------------------
+const replay = new Replay({
+  chart, series, bars,
+  symbol: () => state.symbol,
+  tf: () => state.tf,
+  timeframes: () => state.meta?.timeframes ?? ALL_TFS,
+  session: () => sessionKey(),
+  atStart: () => state.atStart,
+  setBars: (b) => { settle(); setBars(b); },
+  changed: () => { mgr.redraw(); overlays.redraw(); updateLegend(null); },
+  status,
+  exit: (t) => (t ? loadWindow('around', t) : loadWindow('latest', null)),
+  moved: () => writeView(),
+}, $('chartwrap'), $('replayBtn'));
+
 // ---- keyboard --------------------------------------------------------------------------------------
 window.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
   if (!$('modal').hidden) return;
-  if (mgr.handleKey(e)) e.preventDefault();
+  if (replay.handleKey(e) || mgr.handleKey(e)) e.preventDefault();
 });
 
 // ---- UI (toolbars, properties) ------------------------------------------------------------------------
@@ -588,4 +636,4 @@ window.addEventListener('beforeunload', () => { flushDrawings(); flushSettings()
 api.onClose(async () => { await Promise.all([flushDrawings(), flushSettings()]); });
 
 // Exposed for automated tests in the browser build.
-(window as unknown as { chartdesk: unknown }).chartdesk = { mgr, chart, series, bars, state, aiText, openSymbol };
+(window as unknown as { chartdesk: unknown }).chartdesk = { mgr, chart, series, bars, state, aiText, openSymbol, replay };

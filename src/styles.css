@@ -295,3 +295,26 @@ input[type=checkbox]:checked::after {
   background: transparent; border: 0; padding: 0; color: var(--legend, var(--text)); font: 11px/1 "Noto Sans", "Segoe UI", Arial, sans-serif;
   cursor: pointer; white-space: nowrap; }
 #tzcorner:hover { color: #2962ff; }
+
+/* ---- bar replay ---- */
+#replaybar {
+  position: absolute; z-index: 6; left: 50%; bottom: 40px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 3px; padding: 4px 6px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .45);
+}
+#replaybar[hidden] { display: none; }
+.rbtn {
+  height: 30px; min-width: 30px; display: flex; align-items: center; justify-content: center; padding: 0 4px;
+  background: transparent; border: none; border-radius: 4px; color: var(--text); cursor: pointer;
+}
+.rbtn svg { width: 16px; height: 16px; }
+.rbtn:hover { background: var(--panel2); }
+.rbtn.on, #replaybar.picking .rbtn:first-child { color: var(--accent); }
+.rbtn.close:hover { color: var(--down); }
+#replaybar.picking .rbtn:not(:first-child):not(.close), #replaybar.picking .dd { opacity: .4; pointer-events: none; }
+#replaybar .dd { height: 28px; min-width: 0; font-size: 12px; }
+.rtime { color: var(--muted); font-size: 12px; padding: 0 8px; white-space: nowrap; min-width: 112px; text-align: center; }
+#replayline { position: absolute; top: 0; z-index: 4; width: 0; border-left: 1px dashed #2962ff; pointer-events: none; }
+#replayshade { position: absolute; top: 0; z-index: 4; background: rgba(41, 98, 255, .08); pointer-events: none; }
+#replayline[hidden], #replayshade[hidden] { display: none; }
+#chartwrap.picking #chart { cursor: pointer; }
